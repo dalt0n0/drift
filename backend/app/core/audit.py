@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import structlog
@@ -62,11 +62,7 @@ async def _get_last_entry_canonical(db: AsyncSession) -> str:
     # while holding the audit lock.
     await db.flush()
     await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
-    result = await db.execute(
-        select(AuditEntry)
-        .order_by(AuditEntry.seq.desc())
-        .limit(1)
-    )
+    result = await db.execute(select(AuditEntry).order_by(AuditEntry.seq.desc()).limit(1))
     last = result.scalar_one_or_none()
     if last is None:
         return _GENESIS
@@ -129,7 +125,7 @@ async def log(
     chain_hash = _compute_hash(prev_canonical)
 
     entry = AuditEntry(
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         actor_id=actor_id,
         actor_ip=actor_ip,
         user_agent=user_agent,
@@ -151,10 +147,20 @@ async def log(
     return entry
 
 
-_SENSITIVE_KEYS = frozenset({
-    "password", "hashed_password", "token", "secret", "key", "mfa_secret",
-    "token_hash", "key_hash", "authorization", "cookie",
-})
+_SENSITIVE_KEYS = frozenset(
+    {
+        "password",
+        "hashed_password",
+        "token",
+        "secret",
+        "key",
+        "mfa_secret",
+        "token_hash",
+        "key_hash",
+        "authorization",
+        "cookie",
+    }
+)
 
 
 def _sanitize(data: dict) -> dict:
@@ -171,9 +177,7 @@ def _sanitize(data: dict) -> dict:
 
 async def verify_chain(db: AsyncSession) -> tuple[bool, str]:
     """Walk all audit entries in insertion order, recompute chain hashes."""
-    result = await db.execute(
-        select(AuditEntry).order_by(AuditEntry.seq.asc())
-    )
+    result = await db.execute(select(AuditEntry).order_by(AuditEntry.seq.asc()))
     entries = result.scalars().all()
 
     prev_canonical = _GENESIS
@@ -202,14 +206,12 @@ async def run_daily_integrity_check(db: AsyncSession) -> dict:
     """
     from sqlalchemy import func as sa_func
 
-    count_result = await db.execute(
-        select(sa_func.count(AuditEntry.id))
-    )
+    count_result = await db.execute(select(sa_func.count(AuditEntry.id)))
     entries_checked = count_result.scalar_one()
 
     is_valid, message = await verify_chain(db)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     # Log the integrity check itself as an audit entry
     await log(

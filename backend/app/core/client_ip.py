@@ -1,4 +1,5 @@
 """Work out the client address behind trusted reverse proxies."""
+
 from __future__ import annotations
 
 import ipaddress

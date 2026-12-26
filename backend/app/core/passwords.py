@@ -1,4 +1,5 @@
 """Password rules shared by every place a password can be set."""
+
 from __future__ import annotations
 
 from typing import Annotated

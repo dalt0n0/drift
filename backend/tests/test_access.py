@@ -6,7 +6,6 @@ A new route fails ``test_every_route_is_listed`` until someone decides who may u
 import uuid
 
 import pytest
-from fastapi.routing import APIRoute
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,7 +100,9 @@ ACCESS = {
 # Valid bodies, so that a request gets as far as the permission check
 BODIES = {
     ("POST", "/api/users/"): {
-        "username": "x1", "email": "x1@example.com", "password": "Fine-Password-1",
+        "username": "x1",
+        "email": "x1@example.com",
+        "password": "Fine-Password-1",
     },
     ("POST", "/api/engagements"): {"title": "t"},
     ("POST", f"{E}/members"): {"user_id": str(uuid.uuid4())},
@@ -133,8 +134,16 @@ def _auth(user) -> dict:
 
 async def _send(client: AsyncClient, route, user=None, ids=None):
     method, path = route
-    for name in ("engagement_id", "run_id", "finding_id", "scope_item_id",
-                 "user_id", "org_id", "entry_id", "key_id"):
+    for name in (
+        "engagement_id",
+        "run_id",
+        "finding_id",
+        "scope_item_id",
+        "user_id",
+        "org_id",
+        "entry_id",
+        "key_id",
+    ):
         path = path.replace(f"{{{name}}}", str((ids or {}).get(name, uuid.uuid4())))
     kwargs = {}
     if path.endswith("/authorization"):
@@ -185,10 +194,9 @@ async def _world(db: AsyncSession, member=None) -> dict:
 
 def test_every_route_is_listed():
     routes = {
-        (method, route.path)
-        for route in app.routes
-        if isinstance(route, APIRoute)
-        for method in route.methods
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        for method in methods
     }
     assert routes == set(ACCESS)
 
@@ -223,8 +231,13 @@ async def test_members_can_reach_an_engagement(client, db, no_side_effects, rout
     member = await _create_user(db, "member", minimum.name)
     ids = await _world(db, member)
     resp = await _send(client, route, member, {**ids, "user_id": member.id})
-    owner_only = {("PATCH", E), ("DELETE", E), ("POST", f"{E}/members"),
-                  ("DELETE", f"{E}/members/{{user_id}}"), ("POST", f"{E}/authorization")}
+    owner_only = {
+        ("PATCH", E),
+        ("DELETE", E),
+        ("POST", f"{E}/members"),
+        ("DELETE", f"{E}/members/{{user_id}}"),
+        ("POST", f"{E}/authorization"),
+    }
     if route in owner_only:
         assert resp.status_code == 403
     elif route == ("GET", f"{E}/authorization/letter"):
@@ -243,17 +256,22 @@ async def test_lists_only_show_what_the_user_may_see(client, db):
         assert (resp.json()["total"], len(resp.json()["items"])) == (expected, expected)
 
 
-async def test_client_can_only_fetch_the_client_report_of_their_engagement(client, db, no_side_effects):
+async def test_client_can_only_fetch_the_client_report_of_their_engagement(
+    client, db, no_side_effects
+):
     member = await _create_user(db, "a_client", "client_readonly")
     other = await _create_user(db, "b_client", "client_readonly")
     ids = await _world(db, member)
     url = f"/api/reports/engagements/{ids['engagement_id']}/reports"
 
     async def fetch(user, kind):
-        return (await client.post(
-            url, json={"report_type": kind, "format": "html"},
-            headers=_auth(user),
-        )).status_code
+        return (
+            await client.post(
+                url,
+                json={"report_type": kind, "format": "html"},
+                headers=_auth(user),
+            )
+        ).status_code
 
     assert await fetch(member, "client") == 200
     assert await fetch(member, "technical") == 403

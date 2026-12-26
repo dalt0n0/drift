@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import PurePath
 from urllib.parse import quote
 
@@ -193,7 +193,7 @@ async def update_engagement(
     before_state = snapshot()
     for field, value in changes.items():
         setattr(engagement, field, value)
-    engagement.updated_at = datetime.now(timezone.utc)
+    engagement.updated_at = datetime.now(UTC)
 
     await _audit(
         db,
@@ -338,7 +338,7 @@ async def upload_authorization(
             "Upload the letter as a PDF, PNG or JPEG.",
         )
     if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
+        expires_at = expires_at.replace(tzinfo=UTC)
 
     file_hash = hashlib.sha256(content).hexdigest()
     # Never built from the uploaded name, which the client controls
@@ -361,7 +361,7 @@ async def upload_authorization(
     engagement.authorization_confirmed = False
     engagement.authorization_confirmed_at = None
     engagement.authorization_confirmed_by = None
-    engagement.updated_at = datetime.now(timezone.utc)
+    engagement.updated_at = datetime.now(UTC)
 
     await _audit(
         db,
@@ -407,10 +407,14 @@ async def download_authorization(
         )
 
     await _audit(db, request, current_user, "engagement.authorization_viewed", engagement.id)
-    mime = next(m for ext, m in _LETTER_TYPES.values() if engagement.authorization_letter_path.endswith(ext))
+    mime = next(
+        m for ext, m in _LETTER_TYPES.values() if engagement.authorization_letter_path.endswith(ext)
+    )
     name = quote(engagement.authorization_filename or "letter")
     return Response(
-        content, media_type=mime, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"}
+        content,
+        media_type=mime,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"},
     )
 
 
@@ -428,7 +432,7 @@ async def confirm_authorization(
             "No Authorization Letter",
             "Upload the signed authorization letter before confirming it.",
         )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if passed(engagement.authorization_expires_at, now):
         raise problem(
             status.HTTP_400_BAD_REQUEST,

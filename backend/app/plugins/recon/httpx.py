@@ -1,4 +1,5 @@
 """httpx: fast HTTP probing and technology detection."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -32,7 +33,8 @@ class HttpxPlugin(BasePlugin):
             "-tech-detect",
             "-content-length",
             "-follow-host-redirects",  # never follow a redirect off the scoped host
-            "-threads", "50",
+            "-threads",
+            "50",
         ]
         if len(targets) == 1:
             cmd.extend(["-u", targets[0]])
@@ -50,18 +52,20 @@ class HttpxPlugin(BasePlugin):
                 continue
             try:
                 data = json.loads(line)
-                services.append({
-                    "url": data.get("url", ""),
-                    "status_code": data.get("status_code", 0),
-                    "title": data.get("title", ""),
-                    "tech": data.get("tech", []),
-                    "content_length": data.get("content_length", 0),
-                    "webserver": data.get("webserver", ""),
-                    "host": data.get("host", ""),
-                    "port": data.get("port", ""),
-                    "scheme": data.get("scheme", ""),
-                    "final_url": data.get("final_url", ""),
-                })
+                services.append(
+                    {
+                        "url": data.get("url", ""),
+                        "status_code": data.get("status_code", 0),
+                        "title": data.get("title", ""),
+                        "tech": data.get("tech", []),
+                        "content_length": data.get("content_length", 0),
+                        "webserver": data.get("webserver", ""),
+                        "host": data.get("host", ""),
+                        "port": data.get("port", ""),
+                        "scheme": data.get("scheme", ""),
+                        "final_url": data.get("final_url", ""),
+                    }
+                )
             except json.JSONDecodeError:
                 continue
 

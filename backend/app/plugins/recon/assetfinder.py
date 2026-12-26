@@ -1,4 +1,5 @@
 """Assetfinder: find related domains and subdomains."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin

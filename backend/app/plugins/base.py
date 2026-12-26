@@ -1,12 +1,12 @@
 """Base plugin class: defines the standard interface all tool plugins implement."""
+
 from __future__ import annotations
 
 import json
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Coroutine
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
 
 import structlog
 
@@ -108,12 +108,14 @@ class BasePlugin(ABC):
             cmd = self.build_command(inputs)
 
             if publish:
-                await publish({
-                    "type": "progress",
-                    "tool": tool_name,
-                    "status": "running",
-                    "command": cmd[0],
-                })
+                await publish(
+                    {
+                        "type": "progress",
+                        "tool": tool_name,
+                        "status": "running",
+                        "command": cmd[0],
+                    }
+                )
 
             # Execute — route through tools container if configured
             tools_container = get_settings().TOOLS_CONTAINER
@@ -136,14 +138,16 @@ class BasePlugin(ABC):
             await self._store_artifact(artifact_path, artifact_lines)
 
             if publish:
-                await publish({
-                    "type": "progress",
-                    "tool": tool_name,
-                    "status": "completed",
-                    "exit_code": result.exit_code,
-                    "duration": result.duration_seconds,
-                    "findings_count": len(parsed.get("findings", [])),
-                })
+                await publish(
+                    {
+                        "type": "progress",
+                        "tool": tool_name,
+                        "status": "completed",
+                        "exit_code": result.exit_code,
+                        "duration": result.duration_seconds,
+                        "findings_count": len(parsed.get("findings", [])),
+                    }
+                )
 
             return {
                 "tool": tool_name,
@@ -165,11 +169,13 @@ class BasePlugin(ABC):
                 run_id=str(run_id),
             )
             if publish:
-                await publish({
-                    "type": "error",
-                    "tool": tool_name,
-                    "message": str(e),
-                })
+                await publish(
+                    {
+                        "type": "error",
+                        "tool": tool_name,
+                        "message": str(e),
+                    }
+                )
             return {
                 "tool": tool_name,
                 "status": "error",
@@ -180,15 +186,13 @@ class BasePlugin(ABC):
             if self._rate_limiter and self.manifest.rate_limit > 0:
                 await self._rate_limiter.release(tool_name)
 
-    def _build_artifact_lines(
-        self, parsed: dict, result: ToolResult, inputs: dict
-    ) -> list[str]:
+    def _build_artifact_lines(self, parsed: dict, result: ToolResult, inputs: dict) -> list[str]:
         """Build JSONL artifact lines from parsed output."""
         lines = []
         meta = {
             "tool": self.manifest.name,
             "version": self.manifest.version,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "exit_code": result.exit_code,
             "duration_seconds": result.duration_seconds,
             "timed_out": result.timed_out,
@@ -207,15 +211,23 @@ class BasePlugin(ABC):
 
         # Store raw stdout/stderr as final entries
         if result.stdout:
-            lines.append(json.dumps({
-                "type": "raw_stdout",
-                "data": result.stdout[:50000],  # Truncate massive output
-            }))
+            lines.append(
+                json.dumps(
+                    {
+                        "type": "raw_stdout",
+                        "data": result.stdout[:50000],  # Truncate massive output
+                    }
+                )
+            )
         if result.stderr:
-            lines.append(json.dumps({
-                "type": "raw_stderr",
-                "data": result.stderr[:10000],
-            }))
+            lines.append(
+                json.dumps(
+                    {
+                        "type": "raw_stderr",
+                        "data": result.stderr[:10000],
+                    }
+                )
+            )
 
         return lines
 

@@ -15,8 +15,8 @@ from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 from app.core.websocket import ws_engagement_handler
 from app.database import engine
 from app.models import (  # noqa: F401
-    AuditEntry,
     APIKey,
+    AuditEntry,
     Engagement,
     EngagementRun,
     Finding,
@@ -33,9 +33,9 @@ from app.routers import engagements as engagements_router
 from app.routers import findings as findings_router
 from app.routers import modules as modules_router
 from app.routers import organizations as organizations_router
-from app.routers import sbom as sbom_router
 from app.routers import reports as reports_router
 from app.routers import runs as runs_router
+from app.routers import sbom as sbom_router
 from app.routers import scope as scope_router
 from app.routers import users as users_router
 
@@ -53,6 +53,7 @@ async def lifespan(app: FastAPI):
         )
     # Register all plugins on startup
     from app.plugins.registry import register_all_plugins
+
     register_all_plugins()
     yield
     await engine.dispose()

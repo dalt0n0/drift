@@ -1,4 +1,5 @@
 """ldapsearch: LDAP directory enumeration."""
+
 from __future__ import annotations
 
 import re
@@ -37,9 +38,11 @@ class LdapsearchPlugin(BasePlugin):
 
         cmd = [
             "ldapsearch",
-            "-x",                      # simple auth
-            "-H", f"ldap://{target}:{port}",
-            "-b", base_dn,
+            "-x",  # simple auth
+            "-H",
+            f"ldap://{target}:{port}",
+            "-b",
+            base_dn,
             query,
         ]
         if bind_dn:
@@ -57,11 +60,13 @@ class LdapsearchPlugin(BasePlugin):
             line = line.rstrip()
             if not line:
                 if current.get("dn"):
-                    findings.append({
-                        "type": "ldap_entry",
-                        "severity": _entry_severity(current),
-                        **current,
-                    })
+                    findings.append(
+                        {
+                            "type": "ldap_entry",
+                            "severity": _entry_severity(current),
+                            **current,
+                        }
+                    )
                 current = {}
                 continue
 
@@ -83,22 +88,26 @@ class LdapsearchPlugin(BasePlugin):
                     current[key] = value
 
         if current.get("dn"):
-            findings.append({
-                "type": "ldap_entry",
-                "severity": _entry_severity(current),
-                **current,
-            })
+            findings.append(
+                {
+                    "type": "ldap_entry",
+                    "severity": _entry_severity(current),
+                    **current,
+                }
+            )
 
         # Check for null-base enumeration success (always interesting)
         num_results = len([f for f in findings if f.get("dn")])
         summary = []
         if num_results > 0:
-            summary.append({
-                "type": "ldap_summary",
-                "severity": "medium",
-                "detail": f"Anonymous LDAP enumeration returned {num_results} entries",
-                "entries": num_results,
-            })
+            summary.append(
+                {
+                    "type": "ldap_summary",
+                    "severity": "medium",
+                    "detail": f"Anonymous LDAP enumeration returned {num_results} entries",
+                    "entries": num_results,
+                }
+            )
 
         return {"findings": summary + findings, "total": len(summary + findings)}
 

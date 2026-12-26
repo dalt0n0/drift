@@ -1,4 +1,5 @@
 """Tests for CVSS 3.1 calculator."""
+
 from __future__ import annotations
 
 import pytest

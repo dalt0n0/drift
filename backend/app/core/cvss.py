@@ -1,4 +1,5 @@
 """CVSS 3.1 base score calculator from vector string."""
+
 from __future__ import annotations
 
 import math

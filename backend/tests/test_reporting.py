@@ -1,17 +1,17 @@
 """Tests for reporting service: HTML rendering, JSON, CSV, SARIF."""
+
 from __future__ import annotations
 
 import csv
 import io
 import json
 import uuid
-from datetime import datetime, timezone
-from unittest.mock import patch
-
+from datetime import UTC, datetime
 
 # ---------------------------------------------------------------------------
 # Minimal stub engagement / finding objects
 # ---------------------------------------------------------------------------
+
 
 class _Eng:
     def __init__(self):
@@ -45,8 +45,8 @@ class _Finding:
         self.discovered_by = "nuclei"
         self.deduplicated_from = []
         self.notes = None
-        self.created_at = datetime.now(timezone.utc)
-        self.updated_at = datetime.now(timezone.utc)
+        self.created_at = datetime.now(UTC)
+        self.updated_at = datetime.now(UTC)
 
 
 class _ScopeItem:
@@ -62,12 +62,11 @@ class _ScopeItem:
 # ---------------------------------------------------------------------------
 
 from app.services.reporting import (
-    _finding_to_dict,
-    _engagement_to_dict,
     _build_stats,
+    _finding_to_dict,
     _remediation_text,
-    generate_json_report,
     generate_csv_report,
+    generate_json_report,
     generate_sarif_report,
     render_html,
 )
@@ -114,7 +113,9 @@ class TestRemediationText:
     def test_xss(self):
         f = _Finding(title="XSS via search")
         text = _remediation_text(f)
-        assert "encod" in text.lower() or "csp" in text.lower() or "content-security" in text.lower()
+        assert (
+            "encod" in text.lower() or "csp" in text.lower() or "content-security" in text.lower()
+        )
 
     def test_csrf(self):
         f = _Finding(title="CSRF Token Missing")
@@ -155,8 +156,7 @@ class TestJSONReport:
         severities = [f["severity"] for f in parsed["findings"]]
         order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
         assert all(
-            order[severities[i]] <= order[severities[i + 1]]
-            for i in range(len(severities) - 1)
+            order[severities[i]] <= order[severities[i + 1]] for i in range(len(severities) - 1)
         )
 
     def test_engagement_fields_present(self):
@@ -215,6 +215,7 @@ class TestSARIFReport:
 
     def test_severity_to_sarif_level(self):
         from app.services.reporting import _severity_to_sarif_level
+
         assert _severity_to_sarif_level("critical") == "error"
         assert _severity_to_sarif_level("high") == "error"
         assert _severity_to_sarif_level("medium") == "warning"
@@ -273,6 +274,7 @@ class TestHTMLReport:
 class TestRedaction:
     def test_redact_internal_target(self):
         from app.services.reporting import _redact_internal_target
+
         assert "10.x.x.x" in _redact_internal_target("https://10.1.2.3/admin")
         assert "192.168.x.x" in _redact_internal_target("192.168.1.100")
         assert "172.x.x.x" in _redact_internal_target("172.16.0.1")

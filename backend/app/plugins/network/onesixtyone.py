@@ -1,16 +1,25 @@
 """onesixtyone: fast SNMP community string brute-forcer."""
+
 from __future__ import annotations
 
 import re
-import tempfile
-import os
 
 from app.plugins.base import BasePlugin
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
-_DEFAULT_COMMUNITIES = ["public", "private", "community", "manager", "admin",
-                        "secret", "cisco", "default", "snmp", "monitor"]
+_DEFAULT_COMMUNITIES = [
+    "public",
+    "private",
+    "community",
+    "manager",
+    "admin",
+    "secret",
+    "cisco",
+    "default",
+    "snmp",
+    "monitor",
+]
 
 # Output line: 10.0.0.1 [public] Hardware: ...
 _LINE_RE = re.compile(r"^(\S+)\s+\[([^\]]+)\]\s+(.*)")
@@ -51,13 +60,15 @@ class OnesixtyonePlugin(BasePlugin):
             if m:
                 ip, community, sysDescr = m.group(1), m.group(2), m.group(3)
                 is_default = community.lower() in [c.lower() for c in _DEFAULT_COMMUNITIES]
-                findings.append({
-                    "type": "snmp_community",
-                    "ip": ip,
-                    "community": community,
-                    "sysDescr": sysDescr,
-                    "severity": "critical" if is_default else "high",
-                    "detail": f"SNMP community '{community}' accepted on {ip}",
-                })
+                findings.append(
+                    {
+                        "type": "snmp_community",
+                        "ip": ip,
+                        "community": community,
+                        "sysDescr": sysDescr,
+                        "severity": "critical" if is_default else "high",
+                        "detail": f"SNMP community '{community}' accepted on {ip}",
+                    }
+                )
 
         return {"findings": findings, "total": len(findings)}

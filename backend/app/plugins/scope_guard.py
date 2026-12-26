@@ -3,6 +3,7 @@
 ``BasePlugin.run`` is wrapped by ``scope_guard``. It refuses to run without a
 ``ScopePolicy``, so a caller that forgets to supply one runs nothing.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -34,9 +35,7 @@ logger = structlog.get_logger(__name__)
 
 _DNS_TIMEOUT_SECONDS = 10
 _NOT_FOUND_ERRORS = {
-    getattr(socket, name)
-    for name in ("EAI_NONAME", "EAI_NODATA")
-    if hasattr(socket, name)
+    getattr(socket, name) for name in ("EAI_NONAME", "EAI_NODATA") if hasattr(socket, name)
 }
 _USERNAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
 
@@ -136,7 +135,7 @@ class ScopePolicy:
     async def _check_resolved_addresses(self, raw: str, target: Target) -> None:
         try:
             addresses = await resolve_host(target.host)
-        except (OSError, asyncio.TimeoutError, UnicodeError) as e:
+        except (TimeoutError, OSError, UnicodeError) as e:
             raise ScopeViolationError(
                 raw, f"{target.host} could not be resolved, so its address was not checked"
             ) from e
@@ -146,7 +145,9 @@ class ScopePolicy:
             try:
                 check_network(resolved.network, self.allow_private)
             except TargetError as e:
-                raise ScopeViolationError(raw, f"{target.host} resolves to {address}: {e}") from None
+                raise ScopeViolationError(
+                    raw, f"{target.host} resolves to {address}: {e}"
+                ) from None
             for item in self.excluded:
                 if item.kind in ("ip", "cidr") and scope_overlaps(item, resolved):
                     raise ScopeViolationError(
@@ -198,7 +199,9 @@ def scope_guard(func):
             except ScopeViolationError as e:
                 logger.warning("scope_guard.rejected", plugin=name, target=raw, reason=e.reason)
                 if publish:
-                    await publish({"type": "output", "line": f"[ScopeGuard] Blocked {raw}: {e.reason}"})
+                    await publish(
+                        {"type": "output", "line": f"[ScopeGuard] Blocked {raw}: {e.reason}"}
+                    )
 
         if not allowed:
             return await refuse("no_valid_targets", "No valid targets after scope validation")

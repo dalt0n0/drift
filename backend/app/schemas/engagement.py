@@ -1,8 +1,9 @@
 """Pydantic schemas for engagements, scope items, and runs."""
+
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, field_validator, model_validator
@@ -12,16 +13,16 @@ from app.models.engagement import EngagementStatus
 from app.models.run import RunStatus
 from app.models.scope import ScopeType
 
-
 # A time without an offset is taken as UTC
 UtcDatetime = Annotated[
-    datetime, AfterValidator(lambda v: v if v.tzinfo else v.replace(tzinfo=timezone.utc))
+    datetime, AfterValidator(lambda v: v if v.tzinfo else v.replace(tzinfo=UTC))
 ]
 
 
 # ---------------------------------------------------------------------------
 # Engagement schemas
 # ---------------------------------------------------------------------------
+
 
 class EngagementCreateRequest(BaseModel):
     title: str
@@ -115,6 +116,7 @@ class MemberResponse(BaseModel):
 # Scope schemas
 # ---------------------------------------------------------------------------
 
+
 class ScopeItemCreateRequest(BaseModel):
     type: ScopeType
     value: str
@@ -150,6 +152,7 @@ class ScopeItemBatchRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Run schemas
 # ---------------------------------------------------------------------------
+
 
 class RunCreateRequest(BaseModel):
     plugin_names: list[str] | None = None
@@ -194,6 +197,7 @@ class DryRunResponse(BaseModel):
 # Module (plugin) schemas
 # ---------------------------------------------------------------------------
 
+
 class ModuleResponse(BaseModel):
     name: str
     version: str
@@ -210,6 +214,7 @@ class ModuleResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Organization schemas
 # ---------------------------------------------------------------------------
+
 
 class OrganizationCreateRequest(BaseModel):
     name: str

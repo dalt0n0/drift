@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -89,7 +89,9 @@ async def test_refresh_token_rotation(client: AsyncClient, tester_user):
 
 
 async def test_logout_clears_cookie(client: AsyncClient, tester_user):
-    await client.post("/api/auth/login", json={"username": "tester_user", "password": "TestPass123!"})
+    await client.post(
+        "/api/auth/login", json={"username": "tester_user", "password": "TestPass123!"}
+    )
     token = (await client.post("/api/auth/refresh")).json()["access_token"]
 
     resp = await client.post(
@@ -137,9 +139,7 @@ async def test_expired_api_key_is_rejected(client: AsyncClient, tester_user, db:
         headers={"Authorization": f"Bearer {token}"},
     )
     raw_key = resp.json()["raw_key"]
-    await db.execute(
-        update(APIKey).values(expires_at=datetime.now(timezone.utc) - timedelta(minutes=1))
-    )
+    await db.execute(update(APIKey).values(expires_at=datetime.now(UTC) - timedelta(minutes=1)))
     await db.commit()
 
     resp = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {raw_key}"})
@@ -213,7 +213,9 @@ async def test_login_is_rate_limited(client: AsyncClient, monkeypatch):
         ("172.18.0.5", None, "172.18.0.5"),
     ],
 )
-async def test_forwarded_header_is_trusted_only_from_proxies(monkeypatch, peer, forwarded, expected):
+async def test_forwarded_header_is_trusted_only_from_proxies(
+    monkeypatch, peer, forwarded, expected
+):
     monkeypatch.setattr(get_settings(), "TRUSTED_PROXIES", "172.16.0.0/12")
     headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
     request = Request({"type": "http", "client": (peer, 1), "headers": headers})
@@ -228,7 +230,9 @@ async def test_app_refuses_to_start_with_example_secrets(monkeypatch):
 
 
 async def test_change_password_revokes_sessions(client: AsyncClient, tester_user):
-    await client.post("/api/auth/login", json={"username": "tester_user", "password": "TestPass123!"})
+    await client.post(
+        "/api/auth/login", json={"username": "tester_user", "password": "TestPass123!"}
+    )
     token = await get_token(client, "tester_user")
 
     resp = await client.post(

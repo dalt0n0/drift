@@ -1,4 +1,5 @@
 """Schemas for findings and reports."""
+
 from __future__ import annotations
 
 import uuid
@@ -9,10 +10,10 @@ from pydantic import BaseModel, Field
 
 from app.models.finding import FindingSeverity, FindingStatus
 
-
 # ---------------------------------------------------------------------------
 # Finding
 # ---------------------------------------------------------------------------
+
 
 class FindingCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=512)
@@ -91,6 +92,7 @@ class FindingListResponse(BaseModel):
 # CVE enrichment
 # ---------------------------------------------------------------------------
 
+
 class CVEEnrichRequest(BaseModel):
     cve_ids: list[str] = Field(..., min_length=1, max_length=20)
 
@@ -102,6 +104,7 @@ class CVEEnrichResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # CVSS calculation
 # ---------------------------------------------------------------------------
+
 
 class CVSSCalculateRequest(BaseModel):
     vector: str = Field(..., description="CVSS 3.1 vector string")
@@ -119,6 +122,7 @@ class CVSSCalculateResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Reports
 # ---------------------------------------------------------------------------
+
 
 class ReportRequest(BaseModel):
     format: str = Field(

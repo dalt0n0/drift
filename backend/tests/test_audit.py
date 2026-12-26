@@ -18,12 +18,10 @@ pytestmark = pytest.mark.asyncio
 
 
 async def test_first_entry_uses_genesis_hash(db: AsyncSession):
-    entry = await audit_svc.log(
-        db, action="test.action", outcome="success"
-    )
+    entry = await audit_svc.log(db, action="test.action", outcome="success")
     await db.commit()
 
-    expected = hashlib.sha256("GENESIS".encode()).hexdigest()
+    expected = hashlib.sha256(b"GENESIS").hexdigest()
     assert entry.chain_hash == expected
 
 
@@ -102,6 +100,7 @@ async def test_sensitive_fields_redacted(db: AsyncSession):
 
 async def test_audit_log_all_fields(db: AsyncSession):
     import uuid
+
     actor = uuid.uuid4()  # not an existing user: entries outlive the people in them
     entry = await audit_svc.log(
         db,

@@ -1,9 +1,10 @@
 """Finding model: stores vulnerabilities discovered during engagement runs."""
+
 from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -21,7 +22,7 @@ from app.database import Base
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class FindingSeverity(str, enum.Enum):
@@ -50,9 +51,7 @@ class Finding(Base):
         Index("ix_findings_run_id", "run_id"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     engagement_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("engagements.id", ondelete="CASCADE"),
@@ -72,13 +71,9 @@ class Finding(Base):
     cvss_vector: Mapped[str | None] = mapped_column(String(256), nullable=True)
     epss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     epss_percentile: Mapped[float | None] = mapped_column(Float, nullable=True)
-    cve_ids: Mapped[list] = mapped_column(
-        ARRAY(String), nullable=False, default=list
-    )
+    cve_ids: Mapped[list] = mapped_column(ARRAY(String), nullable=False, default=list)
     cisa_kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    attack_technique_ids: Mapped[list] = mapped_column(
-        ARRAY(String), nullable=False, default=list
-    )
+    attack_technique_ids: Mapped[list] = mapped_column(ARRAY(String), nullable=False, default=list)
     affected_target: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     # JSONB: screenshots, output snippets, request/response pairs
     evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)

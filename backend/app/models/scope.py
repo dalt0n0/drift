@@ -3,7 +3,7 @@ from __future__ import annotations
 import enum
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -22,7 +22,7 @@ from app.database import Base
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ScopeType(str, enum.Enum):
@@ -35,13 +35,9 @@ class ScopeType(str, enum.Enum):
 
 class ScopeItem(Base):
     __tablename__ = "scope_items"
-    __table_args__ = (
-        Index("ix_scope_items_engagement_id", "engagement_id"),
-    )
+    __table_args__ = (Index("ix_scope_items_engagement_id", "engagement_id"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     engagement_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("engagements.id", ondelete="CASCADE"),
@@ -107,9 +103,7 @@ class ScopeValidator:
         return target
 
     @classmethod
-    def validate(
-        cls, scope_type: str, value: str, allow_private: bool | None = None
-    ) -> Target:
+    def validate(cls, scope_type: str, value: str, allow_private: bool | None = None) -> Target:
         """Return the parsed scope item, or raise ScopeValidationError."""
         target = cls.parse(scope_type, value)
         if allow_private is None:
@@ -121,9 +115,7 @@ class ScopeValidator:
         return target
 
     @classmethod
-    def validate_batch(
-        cls, items: list[dict], allow_private: bool | None = None
-    ) -> list[dict]:
+    def validate_batch(cls, items: list[dict], allow_private: bool | None = None) -> list[dict]:
         """Validate multiple scope items. Returns list of error dicts for failures."""
         errors = []
         for item in items:
@@ -133,10 +125,12 @@ class ScopeValidator:
                 else:
                     cls.validate(item["type"], item["value"], allow_private)
             except ScopeValidationError as e:
-                errors.append({
-                    "type": item["type"],
-                    "value": item["value"],
-                    "error": str(e),
-                    "blocked_reason": e.blocked_reason,
-                })
+                errors.append(
+                    {
+                        "type": item["type"],
+                        "value": item["value"],
+                        "error": str(e),
+                        "blocked_reason": e.blocked_reason,
+                    }
+                )
         return errors

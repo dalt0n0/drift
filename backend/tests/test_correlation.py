@@ -1,18 +1,17 @@
 """Tests for correlation service and ATT&CK tagger."""
+
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 from app.core.attack import tag_finding, technique_url
-from app.core.cvss import calculate
-
 
 # ---------------------------------------------------------------------------
 # ATT&CK tagger
 # ---------------------------------------------------------------------------
+
 
 class TestAttackTagger:
     def test_sql_injection(self):
@@ -108,9 +107,11 @@ class TestAttackTagger:
 # Correlation service (mocked HTTP calls)
 # ---------------------------------------------------------------------------
 
+
 class TestCorrelationService:
     def test_nvd_severity_mapping(self):
         from app.services.correlation import _nvd_severity_to_drift
+
         assert _nvd_severity_to_drift("CRITICAL", 9.5) == "critical"
         assert _nvd_severity_to_drift("HIGH", 8.0) == "high"
         assert _nvd_severity_to_drift("MEDIUM", 5.0) == "medium"
@@ -119,6 +120,7 @@ class TestCorrelationService:
 
     def test_nvd_severity_fallback_from_score(self):
         from app.services.correlation import _nvd_severity_to_drift
+
         assert _nvd_severity_to_drift("", 9.5) == "critical"
         assert _nvd_severity_to_drift("", 7.5) == "high"
         assert _nvd_severity_to_drift("", 5.0) == "medium"
@@ -134,6 +136,7 @@ class TestCorrelationService:
                 mock_client.return_value.__aexit__ = AsyncMock(return_value=None)
                 mock_instance.get = AsyncMock(side_effect=Exception("Connection refused"))
                 from app.services.correlation import enrich_cve
+
                 result = await enrich_cve("CVE-2021-44228")
                 return result
 
@@ -142,23 +145,27 @@ class TestCorrelationService:
 
     def test_enrich_cve_parses_nvd_response(self):
         nvd_response = {
-            "vulnerabilities": [{
-                "cve": {
-                    "id": "CVE-2021-44228",
-                    "descriptions": [{"lang": "en", "value": "Log4Shell vulnerability"}],
-                    "metrics": {
-                        "cvssMetricV31": [{
-                            "cvssData": {
-                                "baseScore": 10.0,
-                                "baseSeverity": "CRITICAL",
-                                "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
-                            }
-                        }]
-                    },
-                    "published": "2021-12-10T00:00:00.000",
-                    "references": [{"url": "https://example.com/advisory"}],
+            "vulnerabilities": [
+                {
+                    "cve": {
+                        "id": "CVE-2021-44228",
+                        "descriptions": [{"lang": "en", "value": "Log4Shell vulnerability"}],
+                        "metrics": {
+                            "cvssMetricV31": [
+                                {
+                                    "cvssData": {
+                                        "baseScore": 10.0,
+                                        "baseSeverity": "CRITICAL",
+                                        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+                                    }
+                                }
+                            ]
+                        },
+                        "published": "2021-12-10T00:00:00.000",
+                        "references": [{"url": "https://example.com/advisory"}],
+                    }
                 }
-            }]
+            ]
         }
 
         async def run():
@@ -173,6 +180,7 @@ class TestCorrelationService:
                 mock_instance.get = AsyncMock(return_value=mock_response)
 
                 from app.services.correlation import enrich_cve
+
                 result = await enrich_cve("CVE-2021-44228")
                 return result
 
@@ -184,13 +192,16 @@ class TestCorrelationService:
 
     def test_fetch_cisa_kev_caches_result(self):
         import app.services.correlation as corr_mod
+
         # Inject a pre-populated cache
         corr_mod._kev_cache = {"CVE-2021-44228": True, "CVE-2020-1234": True}
-        from datetime import datetime, timezone
-        corr_mod._kev_fetched_at = datetime.now(timezone.utc)
+        from datetime import datetime
+
+        corr_mod._kev_fetched_at = datetime.now(UTC)
 
         async def run():
             from app.services.correlation import fetch_cisa_kev
+
             result = await fetch_cisa_kev()
             return result
 
@@ -202,13 +213,16 @@ class TestCorrelationService:
         corr_mod._kev_fetched_at = None
 
     def test_is_kev_true(self):
+        from datetime import datetime
+
         import app.services.correlation as corr_mod
-        from datetime import datetime, timezone
+
         corr_mod._kev_cache = {"CVE-2021-44228": True}
-        corr_mod._kev_fetched_at = datetime.now(timezone.utc)
+        corr_mod._kev_fetched_at = datetime.now(UTC)
 
         async def run():
             from app.services.correlation import is_kev
+
             return await is_kev("CVE-2021-44228")
 
         assert asyncio.get_event_loop().run_until_complete(run()) is True
@@ -216,13 +230,16 @@ class TestCorrelationService:
         corr_mod._kev_fetched_at = None
 
     def test_is_kev_false(self):
+        from datetime import datetime
+
         import app.services.correlation as corr_mod
-        from datetime import datetime, timezone
+
         corr_mod._kev_cache = {}
-        corr_mod._kev_fetched_at = datetime.now(timezone.utc)
+        corr_mod._kev_fetched_at = datetime.now(UTC)
 
         async def run():
             from app.services.correlation import is_kev
+
             return await is_kev("CVE-9999-0000")
 
         assert asyncio.get_event_loop().run_until_complete(run()) is False
@@ -248,6 +265,7 @@ class TestCorrelationService:
                 mock_instance.get = AsyncMock(return_value=mock_response)
 
                 from app.services.correlation import fetch_epss
+
                 result = await fetch_epss(["CVE-2021-44228"])
                 return result
 
@@ -257,16 +275,21 @@ class TestCorrelationService:
 
     def test_correlate_findings_enriches_cve(self):
         async def run():
+            from datetime import datetime
+
             import app.services.correlation as corr_mod
-            from datetime import datetime, timezone
+
             corr_mod._kev_cache = {"CVE-2021-44228": True}
-            corr_mod._kev_fetched_at = datetime.now(timezone.utc)
+            corr_mod._kev_fetched_at = datetime.now(UTC)
 
-            findings = [
-                {"title": "Log4Shell", "description": "", "cve_ids": ["CVE-2021-44228"]}
-            ]
+            findings = [{"title": "Log4Shell", "description": "", "cve_ids": ["CVE-2021-44228"]}]
 
-            mock_nvd = {"CVE-2021-44228": {"cvss_score": 10.0, "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H"}}
+            mock_nvd = {
+                "CVE-2021-44228": {
+                    "cvss_score": 10.0,
+                    "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+                }
+            }
             mock_epss = {"CVE-2021-44228": {"score": 0.97, "percentile": 0.99}}
 
             with patch.object(corr_mod, "enrich_cves_batch", AsyncMock(return_value=mock_nvd)):
@@ -280,12 +303,14 @@ class TestCorrelationService:
         assert result[0]["cisa_kev"] is True
 
         import app.services.correlation as corr_mod
+
         corr_mod._kev_cache = None
         corr_mod._kev_fetched_at = None
 
     def test_correlate_findings_no_cves(self):
         async def run():
             from app.services.correlation import correlate_findings
+
             findings = [{"title": "Info disclosure", "description": "", "cve_ids": []}]
             return await correlate_findings(findings)
 

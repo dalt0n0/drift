@@ -1,20 +1,21 @@
 """Findings CRUD router with CVE enrichment and CVSS calculation."""
+
 from __future__ import annotations
 
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import case, func, select
 
+from app.core import attack as attack_svc
 from app.core import audit as audit_svc
+from app.core import cvss as cvss_svc
 from app.core.access import get_engagement, get_run, not_found
 from app.core.access import get_finding as load_finding
-from app.core import attack as attack_svc
-from app.core import cvss as cvss_svc
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.finding import Finding, FindingSeverity, FindingStatus
 from app.schemas.finding import (
@@ -38,6 +39,7 @@ SEVERITY_ORDER = case({s.value: i for i, s in enumerate(FindingSeverity)}, value
 # ---------------------------------------------------------------------------
 # CRUD
 # ---------------------------------------------------------------------------
+
 
 @router.get(
     "/engagements/{engagement_id}/findings",
@@ -78,9 +80,11 @@ async def list_findings(
     rows = (await db.execute(q)).scalars().all()
 
     # Compute by_severity for full result set (not just page)
-    sev_q = select(Finding.severity, func.count()).where(
-        Finding.engagement_id == engagement_id
-    ).group_by(Finding.severity)
+    sev_q = (
+        select(Finding.severity, func.count())
+        .where(Finding.engagement_id == engagement_id)
+        .group_by(Finding.severity)
+    )
     sev_rows = (await db.execute(sev_q)).all()
     by_severity = {s: c for s, c in sev_rows}
 
@@ -198,7 +202,7 @@ async def update_finding(
 
     for field, value in changed.items():
         setattr(finding, field, value)
-    finding.updated_at = datetime.now(timezone.utc)
+    finding.updated_at = datetime.now(UTC)
 
     await audit_svc.log(
         db,
@@ -250,6 +254,7 @@ async def delete_finding(
 # CVE Enrichment
 # ---------------------------------------------------------------------------
 
+
 @router.post(
     "/findings/enrich-cves",
     response_model=CVEEnrichResponse,
@@ -262,8 +267,9 @@ async def enrich_cves(
 ):
     """Fetch NVD + EPSS + CISA KEV data for a list of CVE IDs."""
     require_role(current_user.role, Role.tester)
-    from app.services.correlation import enrich_cves_batch, fetch_epss, fetch_cisa_kev
     import asyncio
+
+    from app.services.correlation import enrich_cves_batch, fetch_cisa_kev, fetch_epss
 
     nvd, epss, kev = await asyncio.gather(
         enrich_cves_batch(body.cve_ids),
@@ -285,6 +291,7 @@ async def enrich_cves(
 # CVSS Calculator
 # ---------------------------------------------------------------------------
 
+
 @router.post(
     "/findings/calculate-cvss",
     response_model=CVSSCalculateResponse,
@@ -302,9 +309,11 @@ async def calculate_cvss(
     except cvss_svc.CVSSParseError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail={"type": "about:blank", "title": "Invalid CVSS Vector",
-                    "status": 422, "detail": str(exc)},
+            detail={
+                "type": "about:blank",
+                "title": "Invalid CVSS Vector",
+                "status": 422,
+                "detail": str(exc),
+            },
         )
     return CVSSCalculateResponse(**result)
-
-

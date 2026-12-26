@@ -1,4 +1,5 @@
 """Naabu: fast port scanner written in Go."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -27,7 +28,8 @@ class NaabuPlugin(BasePlugin):
             "naabu",
             "-silent",
             "-json",
-            "-rate", str(inputs.get("rate", "1000")),
+            "-rate",
+            str(inputs.get("rate", "1000")),
         ]
 
         if inputs.get("ports"):
@@ -52,22 +54,26 @@ class NaabuPlugin(BasePlugin):
                 continue
             try:
                 data = json.loads(line)
-                ports.append({
-                    "ip": data.get("ip", data.get("host", "")),
-                    "port": data.get("port", 0),
-                    "protocol": data.get("protocol", "tcp"),
-                })
+                ports.append(
+                    {
+                        "ip": data.get("ip", data.get("host", "")),
+                        "port": data.get("port", 0),
+                        "protocol": data.get("protocol", "tcp"),
+                    }
+                )
             except json.JSONDecodeError:
                 # Plain text: "host:port"
                 if ":" in line:
                     parts = line.rsplit(":", 1)
                     if len(parts) == 2:
                         try:
-                            ports.append({
-                                "ip": parts[0],
-                                "port": int(parts[1]),
-                                "protocol": "tcp",
-                            })
+                            ports.append(
+                                {
+                                    "ip": parts[0],
+                                    "port": int(parts[1]),
+                                    "protocol": "tcp",
+                                }
+                            )
                         except ValueError:
                             continue
 

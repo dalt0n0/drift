@@ -1,11 +1,12 @@
 """Reporting service: generates PDF, HTML, JSON, SARIF, and CSV reports."""
+
 from __future__ import annotations
 
 import csv
 import io
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -74,7 +75,9 @@ def _remediation_text(finding: Any) -> str:
     if severity == "high":
         return "Remediate this finding within 7 days. Review the affected component and apply the vendor patch or configuration fix."
     if severity == "medium":
-        return "Review and remediate this finding within 30 days as part of your normal patch cycle."
+        return (
+            "Review and remediate this finding within 30 days as part of your normal patch cycle."
+        )
     if severity == "low":
         return "Address this finding during the next scheduled maintenance window."
     return "Review this informational finding and assess applicability to your environment."
@@ -101,7 +104,9 @@ def _finding_to_dict(f: Any) -> dict:
         "status": f.status,
         "discovered_by": f.discovered_by or "",
         "notes": f.notes,
-        "created_at": f.created_at.isoformat() if hasattr(f.created_at, "isoformat") else str(f.created_at),
+        "created_at": f.created_at.isoformat()
+        if hasattr(f.created_at, "isoformat")
+        else str(f.created_at),
     }
 
 
@@ -125,19 +130,19 @@ def _scope_to_list(scope_items: list[Any]) -> list[dict]:
         if isinstance(item, dict):
             result.append(item)
         else:
-            result.append({
-                "type": item.type,
-                "value": item.value,
-                "is_excluded": item.is_excluded,
-                "notes": item.notes or "",
-            })
+            result.append(
+                {
+                    "type": item.type,
+                    "value": item.value,
+                    "is_excluded": item.is_excluded,
+                    "notes": item.notes or "",
+                }
+            )
     return result
 
 
 def _build_stats(findings: list[dict]) -> dict:
-    by_severity: dict[str, int] = {
-        "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0
-    }
+    by_severity: dict[str, int] = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
     for f in findings:
         sev = f.get("severity", "info")
         by_severity[sev] = by_severity.get(sev, 0) + 1
@@ -186,7 +191,7 @@ def render_html(
         "total_findings": len(finding_dicts),
         "by_severity": by_severity,
         "critical_and_high": critical_and_high,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         "version": _APP_VERSION,
     }
     if extra_ctx:
@@ -206,6 +211,7 @@ def render_pdf(html: str) -> tuple[bytes, str]:
     """
     try:
         from weasyprint import HTML as WeasyprintHTML
+
         pdf = WeasyprintHTML(string=html).write_pdf()
         return pdf, "application/pdf"
     except Exception as exc:
@@ -250,7 +256,7 @@ def generate_json_report(
     by_severity = _build_stats(finding_dicts)
 
     report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "generator": f"Drift {_APP_VERSION}",
         "engagement": _engagement_to_dict(engagement),
         "scope": _scope_to_list(scope_items or []),
@@ -261,7 +267,9 @@ def generate_json_report(
         },
         "findings": finding_dicts,
     }
-    return json.dumps(report, indent=2, default=str).encode("utf-8"), "application/json; charset=utf-8"
+    return json.dumps(report, indent=2, default=str).encode(
+        "utf-8"
+    ), "application/json; charset=utf-8"
 
 
 def generate_csv_report(
@@ -274,9 +282,18 @@ def generate_csv_report(
 
     output = io.StringIO()
     fieldnames = [
-        "id", "title", "severity", "cvss_score", "epss_score", "cisa_kev",
-        "affected_target", "discovered_by", "status", "cve_ids",
-        "attack_technique_ids", "created_at",
+        "id",
+        "title",
+        "severity",
+        "cvss_score",
+        "epss_score",
+        "cisa_kev",
+        "affected_target",
+        "discovered_by",
+        "status",
+        "cve_ids",
+        "attack_technique_ids",
+        "created_at",
     ]
     writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
@@ -310,9 +327,7 @@ def generate_sarif_report(
                 "name": f["title"].replace(" ", ""),
                 "shortDescription": {"text": f["title"]},
                 "fullDescription": {"text": f.get("description", f["title"])},
-                "defaultConfiguration": {
-                    "level": _severity_to_sarif_level(f["severity"])
-                },
+                "defaultConfiguration": {"level": _severity_to_sarif_level(f["severity"])},
                 "properties": {
                     "tags": f.get("attack_technique_ids", []),
                     "precision": "high",
@@ -322,52 +337,60 @@ def generate_sarif_report(
 
     results = []
     for f in finding_dicts:
-        results.append({
-            "ruleId": f.get("id", ""),
-            "level": _severity_to_sarif_level(f["severity"]),
-            "message": {"text": f.get("description") or f["title"]},
-            "locations": [{
-                "physicalLocation": {
-                    "artifactLocation": {
-                        "uri": f.get("affected_target", ""),
-                        "uriBaseId": "TARGETROOT",
+        results.append(
+            {
+                "ruleId": f.get("id", ""),
+                "level": _severity_to_sarif_level(f["severity"]),
+                "message": {"text": f.get("description") or f["title"]},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": f.get("affected_target", ""),
+                                "uriBaseId": "TARGETROOT",
+                            }
+                        }
                     }
-                }
-            }],
-            "properties": {
-                "severity": f["severity"],
-                "cvssScore": f.get("cvss_score"),
-                "cvssVector": f.get("cvss_vector"),
-                "epssScore": f.get("epss_score"),
-                "cisaKev": f.get("cisa_kev", False),
-                "cveIds": f.get("cve_ids", []),
-                "discoveredBy": f.get("discovered_by", ""),
-                "status": f.get("status", "open"),
-            },
-        })
+                ],
+                "properties": {
+                    "severity": f["severity"],
+                    "cvssScore": f.get("cvss_score"),
+                    "cvssVector": f.get("cvss_vector"),
+                    "epssScore": f.get("epss_score"),
+                    "cisaKev": f.get("cisa_kev", False),
+                    "cveIds": f.get("cve_ids", []),
+                    "discoveredBy": f.get("discovered_by", ""),
+                    "status": f.get("status", "open"),
+                },
+            }
+        )
 
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "Drift",
-                    "version": _APP_VERSION,
-                    "informationUri": "https://github.com/dalt0n0/drift",
-                    "rules": list(rules_seen.values()),
-                }
-            },
-            "results": results,
-            "properties": {
-                "engagement": eng_dict["title"],
-                "client": eng_dict["client_name"],
-                "generatedAt": datetime.now(timezone.utc).isoformat(),
-            },
-        }],
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Drift",
+                        "version": _APP_VERSION,
+                        "informationUri": "https://github.com/dalt0n0/drift",
+                        "rules": list(rules_seen.values()),
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "engagement": eng_dict["title"],
+                    "client": eng_dict["client_name"],
+                    "generatedAt": datetime.now(UTC).isoformat(),
+                },
+            }
+        ],
     }
 
-    return json.dumps(sarif, indent=2, default=str).encode("utf-8"), "application/json; charset=utf-8"
+    return json.dumps(sarif, indent=2, default=str).encode(
+        "utf-8"
+    ), "application/json; charset=utf-8"
 
 
 def generate_client_report(
@@ -408,13 +431,19 @@ def generate_client_report(
 
 
 def _severity_to_sarif_level(severity: str) -> str:
-    return {"critical": "error", "high": "error", "medium": "warning",
-            "low": "note", "info": "none"}.get(severity, "warning")
+    return {
+        "critical": "error",
+        "high": "error",
+        "medium": "warning",
+        "low": "note",
+        "info": "none",
+    }.get(severity, "warning")
 
 
 def _redact_internal_target(target: str) -> str:
     """Redact private IP address octets from a target string."""
     import re
+
     # Replace 10.x, 172.16-31.x, 192.168.x patterns
     target = re.sub(r"10\.\d+\.\d+\.\d+", "10.x.x.x", target)
     target = re.sub(r"172\.(1[6-9]|2\d|3[01])\.\d+\.\d+", "172.x.x.x", target)
@@ -439,7 +468,7 @@ async def store_report_minio(
     file_extension: str,
 ) -> str:
     """Store a report in MinIO and return the object key."""
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     object_key = f"reports/{engagement_id}/{timestamp}_{report_type}.{file_extension}"
 
     content_types = {

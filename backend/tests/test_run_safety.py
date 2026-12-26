@@ -1,7 +1,8 @@
 """End-to-end checks that a run request cannot reach a tool it should not."""
+
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -47,7 +48,10 @@ def commands(monkeypatch) -> list[list[str]]:
 @pytest_asyncio.fixture
 async def engagement(db, tester_user) -> Engagement:
     eng = Engagement(
-        title="T", client_name="C", status="active", owner_id=tester_user.id,
+        title="T",
+        client_name="C",
+        status="active",
+        owner_id=tester_user.id,
         authorization_confirmed=True,
     )
     db.add(eng)
@@ -69,7 +73,8 @@ async def _request_run(client, eng, plugins, **params):
 async def _execute(db, eng, plugins, **params) -> EngagementRun:
     """Execute a run directly, as if the checks at request time had been passed."""
     run = EngagementRun(
-        engagement_id=eng.id, status="pending",
+        engagement_id=eng.id,
+        status="pending",
         pipeline_config={"plugins": plugins, "params": params},
     )
     db.add(run)
@@ -122,8 +127,8 @@ async def test_scope_is_read_again_at_execution(db, engagement, commands):
     [
         {"status": "paused"},
         {"authorization_confirmed": False},
-        {"end_date": datetime.now(timezone.utc) - timedelta(days=3)},
-        {"start_date": datetime.now(timezone.utc) + timedelta(days=3)},
+        {"end_date": datetime.now(UTC) - timedelta(days=3)},
+        {"start_date": datetime.now(UTC) + timedelta(days=3)},
     ],
 )
 async def test_engagement_state_is_enforced(client, db, engagement, commands, change):
@@ -150,7 +155,8 @@ async def test_cancel_stops_the_next_tool_and_is_not_overwritten(
 
     monkeypatch.setattr("app.plugins.base.ToolRunner.run", cancel_during_run)
     run = EngagementRun(
-        engagement_id=engagement.id, status="pending",
+        engagement_id=engagement.id,
+        status="pending",
         pipeline_config={"plugins": ["subfinder", "nmap"], "params": {"target": "example.com"}},
     )
     db.add(run)
@@ -162,9 +168,9 @@ async def test_cancel_stops_the_next_tool_and_is_not_overwritten(
 
 
 def test_end_date_is_inclusive():
-    eng = Engagement(status="active", end_date=datetime(2026, 6, 30, tzinfo=timezone.utc))
-    assert engagement_block_reason(eng, datetime(2026, 6, 30, 23, tzinfo=timezone.utc)) is None
-    assert engagement_block_reason(eng, datetime(2026, 7, 1, tzinfo=timezone.utc))
+    eng = Engagement(status="active", end_date=datetime(2026, 6, 30, tzinfo=UTC))
+    assert engagement_block_reason(eng, datetime(2026, 6, 30, 23, tzinfo=UTC)) is None
+    assert engagement_block_reason(eng, datetime(2026, 7, 1, tzinfo=UTC))
 
 
 # ── Parameters ────────────────────────────────────────────────────────────────
@@ -220,19 +226,39 @@ def test_every_parameter_list_belongs_to_a_real_plugin():
 async def test_every_plugin_builds_a_command_with_its_parameters(commands):
     """The accepted values must be ones build_command can use."""
     samples = {
-        "ports": "80,443", "top_ports": "100", "rate": "500", "batch_size": 100,
-        "connect_timeout": 1000, "sources": "crtsh,otx", "severities": "high,critical",
-        "templates": "cves/2024", "exclude_templates": "dos", "active_scan": True,
-        "wordlist": "/opt/drift/wordlists/minimal.txt", "extensions": "php,html", "depth": 2,
-        "rate_limit": 10, "mode": "dir", "threads": 5, "status_codes": "200,301",
-        "username": "CORP\\jane", "password": "p@ss/word", "protocol": "smb",
-        "null_session": False, "module": "spider_plus", "base_dn": "dc=corp,dc=local",
-        "bind_dn": "cn=jane,dc=corp", "query": "(objectClass=user)", "port": 389,
+        "ports": "80,443",
+        "top_ports": "100",
+        "rate": "500",
+        "batch_size": 100,
+        "connect_timeout": 1000,
+        "sources": "crtsh,otx",
+        "severities": "high,critical",
+        "templates": "cves/2024",
+        "exclude_templates": "dos",
+        "active_scan": True,
+        "wordlist": "/opt/drift/wordlists/minimal.txt",
+        "extensions": "php,html",
+        "depth": 2,
+        "rate_limit": 10,
+        "mode": "dir",
+        "threads": 5,
+        "status_codes": "200,301",
+        "username": "CORP\\jane",
+        "password": "p@ss/word",
+        "protocol": "smb",
+        "null_session": False,
+        "module": "spider_plus",
+        "base_dn": "dc=corp,dc=local",
+        "bind_dn": "cn=jane,dc=corp",
+        "query": "(objectClass=user)",
+        "port": 389,
         "communities": ["public", "private"],
     }
     policy = ScopePolicy.from_items([ScopeItem(type="domain", value="example.com")])
     for manifest in registry.list_all():
-        params = {k: samples[k] for k in PLUGIN_PARAMS.get(manifest.name, {}) if k != "filter_codes"}
+        params = {
+            k: samples[k] for k in PLUGIN_PARAMS.get(manifest.name, {}) if k != "filter_codes"
+        }
         params = clean_params([manifest.name], params)
         commands.clear()
         result = await get_plugin_class(manifest.name)().run(

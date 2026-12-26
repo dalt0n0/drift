@@ -3,6 +3,7 @@
 Anything not listed here is rejected. Values end up as command-line arguments, so
 no text value may start with "-", and file paths and URLs are not accepted.
 """
+
 from __future__ import annotations
 
 import re
@@ -65,7 +66,9 @@ def _list(item: Validator, max_items: int = 50) -> Validator:
 
 
 _PRINTABLE = r"[^\x00-\x1f\x7f]+"
-_ports = _text(r"[0-9]{1,5}(-[0-9]{1,5})?(,[0-9]{1,5}(-[0-9]{1,5})?)*", "ports such as 80,443,8000-8100")
+_ports = _text(
+    r"[0-9]{1,5}(-[0-9]{1,5})?(,[0-9]{1,5}(-[0-9]{1,5})?)*", "ports such as 80,443,8000-8100"
+)
 _status_codes = _text(r"[0-9]{3}(,[0-9]{3})*", "status codes such as 403,404")
 _extensions = _text(r"\.?[A-Za-z0-9]+(,\.?[A-Za-z0-9]+)*", "extensions such as php,html")
 _names = _text(r"[A-Za-z0-9_]+([,-][A-Za-z0-9_]+)*", "a comma-separated list of names")

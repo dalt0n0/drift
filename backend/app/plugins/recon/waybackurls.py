@@ -1,4 +1,5 @@
 """Waybackurls: fetch URLs from the Wayback Machine."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin

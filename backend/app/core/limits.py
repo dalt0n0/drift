@@ -3,6 +3,7 @@
 Counts live in Redis so that all API workers share them. If Redis is down, each
 worker counts in its own memory instead.
 """
+
 from __future__ import annotations
 
 from slowapi import Limiter

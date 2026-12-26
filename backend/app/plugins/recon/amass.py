@@ -1,4 +1,5 @@
 """Amass: in-depth DNS enumeration and network mapping."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -40,11 +41,13 @@ class AmassPlugin(BasePlugin):
                 data = json.loads(line)
                 name = data.get("name", "")
                 if name:
-                    subdomains.append({
-                        "subdomain": name,
-                        "source": ",".join(data.get("sources", ["amass"])),
-                        "addresses": data.get("addresses", []),
-                    })
+                    subdomains.append(
+                        {
+                            "subdomain": name,
+                            "source": ",".join(data.get("sources", ["amass"])),
+                            "addresses": data.get("addresses", []),
+                        }
+                    )
             except json.JSONDecodeError:
                 if line and "." in line:
                     subdomains.append({"subdomain": line, "source": "amass"})

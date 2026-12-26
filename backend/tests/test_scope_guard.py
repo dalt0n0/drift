@@ -1,4 +1,5 @@
 """Tests for ScopeGuard: what an engagement's scope allows, and what it never allows."""
+
 from __future__ import annotations
 
 import socket
@@ -11,7 +12,9 @@ from app.plugins import scope_guard as sg
 from app.plugins.scope_guard import ScopePolicy, ScopeViolationError, scope_guard
 
 
-def policy(*included: str, excluded: tuple[str, ...] = (), allow_private: bool = False) -> ScopePolicy:
+def policy(
+    *included: str, excluded: tuple[str, ...] = (), allow_private: bool = False
+) -> ScopePolicy:
     items = [ScopeItem(type="x", value=v, is_excluded=False) for v in included]
     items += [ScopeItem(type="x", value=v, is_excluded=True) for v in excluded]
     return ScopePolicy.from_items(items, allow_private)
@@ -104,7 +107,9 @@ def test_exclusions_win(scope, exclusion, target, expected):
 )
 def test_hard_blocks_apply_in_every_form(target):
     """Hard blocks hold even if the scope lists everything."""
-    everything = policy("0.0.0.0/0", "::/0", "whitehouse.gov", "localhost", "metadata.google.internal")
+    everything = policy(
+        "0.0.0.0/0", "::/0", "whitehouse.gov", "localhost", "metadata.google.internal"
+    )
     assert not allowed(everything, target)
 
 

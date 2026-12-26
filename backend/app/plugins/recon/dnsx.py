@@ -1,4 +1,5 @@
 """dnsx: fast DNS resolver and record lookup."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -27,7 +28,12 @@ class DnsxPlugin(BasePlugin):
             "dnsx",
             "-silent",
             "-json",
-            "-a", "-aaaa", "-cname", "-mx", "-ns", "-txt",
+            "-a",
+            "-aaaa",
+            "-cname",
+            "-mx",
+            "-ns",
+            "-txt",
             "-resp",
         ]
         # dnsx reads from stdin or -l file; for direct targets:
@@ -45,16 +51,18 @@ class DnsxPlugin(BasePlugin):
                 continue
             try:
                 data = json.loads(line)
-                dns_records.append({
-                    "host": data.get("host", ""),
-                    "a": data.get("a", []),
-                    "aaaa": data.get("aaaa", []),
-                    "cname": data.get("cname", []),
-                    "mx": data.get("mx", []),
-                    "ns": data.get("ns", []),
-                    "txt": data.get("txt", []),
-                    "status_code": data.get("status_code", ""),
-                })
+                dns_records.append(
+                    {
+                        "host": data.get("host", ""),
+                        "a": data.get("a", []),
+                        "aaaa": data.get("aaaa", []),
+                        "cname": data.get("cname", []),
+                        "mx": data.get("mx", []),
+                        "ns": data.get("ns", []),
+                        "txt": data.get("txt", []),
+                        "status_code": data.get("status_code", ""),
+                    }
+                )
             except json.JSONDecodeError:
                 continue
 

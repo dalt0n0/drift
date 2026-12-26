@@ -1,8 +1,9 @@
 """Orchestrator service: manages engagement runs and plugin execution."""
+
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import HTTPException, status
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.engagement import Engagement
 from app.models.run import EngagementRun, RunStatus
-from app.plugins.manifest import PluginManifest, PluginRegistry, registry
+from app.plugins.manifest import PluginRegistry, registry
 from app.plugins.params import ParamError, clean_params, target_kind
 from app.plugins.scope_guard import ScopePolicy, ScopeViolationError, check_username
 from app.services.run_policy import engagement_block_reason, plugin_block_reason
@@ -31,9 +32,7 @@ class OrchestratorService:
         self.registry = plugin_registry or registry
 
     async def _get_engagement(self, engagement_id: uuid.UUID) -> Engagement:
-        result = await self.db.execute(
-            select(Engagement).where(Engagement.id == engagement_id)
-        )
+        result = await self.db.execute(select(Engagement).where(Engagement.id == engagement_id))
         engagement = result.scalar_one_or_none()
         if not engagement:
             raise HTTPException(
@@ -48,9 +47,7 @@ class OrchestratorService:
         return engagement
 
     async def _get_run(self, run_id: uuid.UUID) -> EngagementRun:
-        result = await self.db.execute(
-            select(EngagementRun).where(EngagementRun.id == run_id)
-        )
+        result = await self.db.execute(select(EngagementRun).where(EngagementRun.id == run_id))
         run = result.scalar_one_or_none()
         if not run:
             raise HTTPException(
@@ -237,7 +234,7 @@ class OrchestratorService:
             self._verify_authorization_for_intrusive(engagement, remaining_plugins)
 
         run.status = RunStatus.running.value
-        run.updated_at = datetime.now(timezone.utc)
+        run.updated_at = datetime.now(UTC)
         run.error_message = None
 
         logger.info(
@@ -264,8 +261,8 @@ class OrchestratorService:
             )
 
         run.status = RunStatus.cancelled.value
-        run.completed_at = datetime.now(timezone.utc)
-        run.updated_at = datetime.now(timezone.utc)
+        run.completed_at = datetime.now(UTC)
+        run.updated_at = datetime.now(UTC)
 
         logger.info("orchestrator.run_cancelled", run_id=str(run.id))
 

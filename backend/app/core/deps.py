@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 
 import structlog
@@ -20,7 +20,9 @@ logger = structlog.get_logger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
 
-DB = Annotated[AsyncSession, Depends(get_db)]
+# "function" commits before the response is sent. The default would answer first,
+# so a client could read stale data and a background scan could miss its own run.
+DB = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
 async def get_current_user(
@@ -49,14 +51,14 @@ async def get_current_user(
         key_hash = hashlib.sha256(token.encode()).hexdigest()
         result = await db.execute(
             select(APIKey)
-            .where(APIKey.key_hash == key_hash, APIKey.is_active == True)
+            .where(APIKey.key_hash == key_hash, APIKey.is_active.is_(True))
             .join(APIKey.user)
             .options(contains_eager(APIKey.user))
         )
         api_key = result.scalar_one_or_none()
         if api_key is None:
             raise exc
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if api_key.expires_at is not None and api_key.expires_at <= now:
             raise exc
         user = api_key.user
@@ -114,7 +116,9 @@ CurrentUser = Annotated[User, Depends(get_ready_user)]
 
 def require_min_role(minimum: Role):
     """Returns a FastAPI dependency that enforces a minimum role."""
+
     async def _check(user: CurrentUser) -> User:
         require_role(user.role, minimum)
         return user
+
     return Depends(_check)

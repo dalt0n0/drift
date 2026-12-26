@@ -1,4 +1,5 @@
 """katana: JS-aware web crawler for endpoint discovery."""
+
 from __future__ import annotations
 
 import json
@@ -31,8 +32,10 @@ class KatanaPlugin(BasePlugin):
             "katana",
             "-json",
             "-silent",
-            "-depth", str(depth),
-            "-field-scope", "fqdn",  # stay on the target host, not the whole domain
+            "-depth",
+            str(depth),
+            "-field-scope",
+            "fqdn",  # stay on the target host, not the whole domain
             "-js-crawl",
             "-automatic-form-fill",
         ]
@@ -52,13 +55,15 @@ class KatanaPlugin(BasePlugin):
                 data = json.loads(line)
                 endpoint = data.get("endpoint", "")
                 if endpoint:
-                    urls.append({
-                        "url": endpoint,
-                        "method": data.get("request", {}).get("method", "GET"),
-                        "source": data.get("source", ""),
-                        "tag": data.get("tag", ""),
-                        "attribute": data.get("attribute", ""),
-                    })
+                    urls.append(
+                        {
+                            "url": endpoint,
+                            "method": data.get("request", {}).get("method", "GET"),
+                            "source": data.get("source", ""),
+                            "tag": data.get("tag", ""),
+                            "attribute": data.get("attribute", ""),
+                        }
+                    )
             except json.JSONDecodeError:
                 # Plain URL fallback
                 if line.startswith("http"):

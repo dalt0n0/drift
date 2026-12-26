@@ -10,8 +10,8 @@ import pytest
 import pytest_asyncio
 from argon2 import PasswordHasher
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 # The models use Postgres-only types, so the tests need a real Postgres database.
@@ -30,13 +30,19 @@ os.environ.pop("ALLOW_RFC1918", None)
 
 from app.core import security
 from app.core.limits import limiter
+from app.core.security import hash_password
 from app.database import Base, get_db
 from app.main import app
-from app.models.user import User
 from app.models import (  # noqa: F401
-    AuditEntry, Engagement, EngagementRun, ScopeItem, RefreshToken, APIKey, LoginAttempt,
+    APIKey,
+    AuditEntry,
+    Engagement,
+    EngagementRun,
+    LoginAttempt,
+    RefreshToken,
+    ScopeItem,
 )
-from app.core.security import hash_password
+from app.models.user import User
 
 _test_engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
 _TestSession = async_sessionmaker(_test_engine, expire_on_commit=False)
@@ -123,7 +129,9 @@ async def client() -> AsyncGenerator[AsyncClient, None]:
         yield c
 
 
-async def _create_user(db: AsyncSession, username: str, role: str, password: str = "TestPass123!") -> User:
+async def _create_user(
+    db: AsyncSession, username: str, role: str, password: str = "TestPass123!"
+) -> User:
     user = User(
         username=username,
         email=f"{username}@test.local",

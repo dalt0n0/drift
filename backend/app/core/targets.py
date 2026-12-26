@@ -5,6 +5,7 @@ run targets both when a run is requested and immediately before a tool starts.
 Tools are given the parsed ``value``, never the raw input, so what was checked is
 exactly what is executed.
 """
+
 from __future__ import annotations
 
 import ipaddress
@@ -296,7 +297,6 @@ def scope_overlaps(excluded: Target, target: Target) -> bool:
 
     if excluded.kind == "url" and target.kind == "url":
         return target.port == excluded.port and (
-            _path_contains(excluded.path, target.path)
-            or _path_contains(target.path, excluded.path)
+            _path_contains(excluded.path, target.path) or _path_contains(target.path, excluded.path)
         )
     return True

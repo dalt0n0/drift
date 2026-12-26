@@ -1,9 +1,9 @@
 """CVE correlation service: enriches findings with NVD, OSV, CISA KEV, and EPSS data."""
+
 from __future__ import annotations
 
 import asyncio
-import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -13,7 +13,9 @@ logger = structlog.get_logger(__name__)
 
 _NVD_BASE = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _OSV_BASE = "https://api.osv.dev/v1"
-_CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+_CISA_KEV_URL = (
+    "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+)
 _EPSS_BASE = "https://api.first.org/data/v1/epss"
 
 _HTTP_TIMEOUT = 15.0
@@ -72,9 +74,7 @@ async def enrich_cve(cve_id: str) -> dict:
             )
             break
 
-    references = [
-        r.get("url", "") for r in cve_data.get("references", [])
-    ]
+    references = [r.get("url", "") for r in cve_data.get("references", [])]
 
     return {
         "cve_id": cve_id,
@@ -127,9 +127,7 @@ async def query_osv(package_name: str, ecosystem: str, version: str | None = Non
     Returns:
         List of vulnerability dicts from OSV.
     """
-    payload: dict[str, Any] = {
-        "package": {"name": package_name, "ecosystem": ecosystem}
-    }
+    payload: dict[str, Any] = {"package": {"name": package_name, "ecosystem": ecosystem}}
     if version:
         payload["version"] = version
 
@@ -146,14 +144,16 @@ async def query_osv(package_name: str, ecosystem: str, version: str | None = Non
     results = []
     for v in vulns:
         cve_ids = [alias for alias in v.get("aliases", []) if alias.startswith("CVE-")]
-        results.append({
-            "osv_id": v.get("id", ""),
-            "summary": v.get("summary", ""),
-            "severity": _osv_severity(v),
-            "cve_ids": cve_ids,
-            "references": [r.get("url", "") for r in v.get("references", [])][:5],
-            "modified": v.get("modified", ""),
-        })
+        results.append(
+            {
+                "osv_id": v.get("id", ""),
+                "summary": v.get("summary", ""),
+                "severity": _osv_severity(v),
+                "cve_ids": cve_ids,
+                "references": [r.get("url", "") for r in v.get("references", [])][:5],
+                "modified": v.get("modified", ""),
+            }
+        )
 
     return results
 
@@ -167,7 +167,7 @@ async def fetch_cisa_kev() -> dict[str, bool]:
     """
     global _kev_cache, _kev_fetched_at
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if _kev_cache is not None and _kev_fetched_at is not None:
         age = (now - _kev_fetched_at).total_seconds()
         if age < _KEV_TTL_SECONDS:
@@ -183,9 +183,7 @@ async def fetch_cisa_kev() -> dict[str, bool]:
         return _kev_cache or {}
 
     catalog = {
-        entry["cveID"]: True
-        for entry in data.get("vulnerabilities", [])
-        if entry.get("cveID")
+        entry["cveID"]: True for entry in data.get("vulnerabilities", []) if entry.get("cveID")
     }
     _kev_cache = catalog
     _kev_fetched_at = now
@@ -321,8 +319,5 @@ def _osv_severity(vuln: dict) -> str:
     for entry in severity_list:
         score_type = entry.get("type", "")
         if "CVSS" in score_type.upper():
-            vector = entry.get("score", "")
-            # Quick parse: extract base score from vector if available
-            # (full calculation would require the cvss module)
             return "high"  # conservative default when we can't calculate
     return "medium"

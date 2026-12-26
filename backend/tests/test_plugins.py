@@ -1,9 +1,10 @@
 """Tests for plugin registration and manifest validation."""
+
 from __future__ import annotations
 
 import pytest
 
-from app.plugins.manifest import PluginManifest, PluginRegistry
+from app.plugins.manifest import PluginRegistry
 
 
 class TestPluginRegistration:

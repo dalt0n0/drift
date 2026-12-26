@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
+import jwt
 import pyotp
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError, VerificationError, InvalidHashError
-from jose import JWTError, jwt
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from app.config import get_settings
 
@@ -22,6 +22,7 @@ _ph = PasswordHasher(
 )
 
 # ── Passwords ──────────────────────────────────────────────────────────────────
+
 
 def hash_password(password: str) -> str:
     return _ph.hash(password)
@@ -40,6 +41,7 @@ def password_needs_rehash(hashed: str) -> bool:
 
 # ── JWT ────────────────────────────────────────────────────────────────────────
 
+
 def create_access_token(
     data: dict,
     expires_delta: timedelta | None = None,
@@ -47,7 +49,7 @@ def create_access_token(
     if expires_delta is None:
         expires_delta = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expire = now + expires_delta
     expires_in = int(expires_delta.total_seconds())
 
@@ -64,11 +66,12 @@ def create_access_token(
 def decode_access_token(token: str) -> dict | None:
     try:
         return jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
 
 # ── Refresh tokens ─────────────────────────────────────────────────────────────
+
 
 def generate_refresh_token() -> tuple[str, str]:
     """Returns (raw_token, sha256_hash). Store only the hash."""
@@ -83,6 +86,7 @@ def hash_token(raw: str) -> str:
 
 # ── API keys ───────────────────────────────────────────────────────────────────
 
+
 def generate_api_key() -> tuple[str, str, str]:
     """Returns (raw_key, sha256_hash, prefix). Store hash; show raw once."""
     body = secrets.token_urlsafe(32)
@@ -93,6 +97,7 @@ def generate_api_key() -> tuple[str, str, str]:
 
 
 # ── TOTP ───────────────────────────────────────────────────────────────────────
+
 
 def generate_totp_secret() -> str:
     return pyotp.random_base32()

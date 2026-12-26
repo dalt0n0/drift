@@ -1,4 +1,5 @@
 """Plugin registration: loads all built-in plugins into the global registry."""
+
 from __future__ import annotations
 
 import structlog
@@ -22,60 +23,83 @@ def register_all_plugins(reg: PluginRegistry | None = None) -> PluginRegistry:
 
     from app.config import get_settings
 
-    # -- Passive recon --
-    from app.plugins.recon.subfinder import SubfinderPlugin
+    # -- Network testing --
+    from app.plugins.network.enum4linux_ng import Enum4linuxNgPlugin
+    from app.plugins.network.ldapsearch import LdapsearchPlugin
+    from app.plugins.network.netexec import NetExecPlugin
+    from app.plugins.network.onesixtyone import OnesixtyonePlugin
+    from app.plugins.network.smbmap import SmbmapPlugin
     from app.plugins.recon.amass import AmassPlugin
     from app.plugins.recon.assetfinder import AssetfinderPlugin
     from app.plugins.recon.dnsx import DnsxPlugin
-    from app.plugins.recon.httpx import HttpxPlugin
-    from app.plugins.recon.waybackurls import WaybackurlsPlugin
     from app.plugins.recon.gau import GauPlugin
-    from app.plugins.recon.theharvester import TheHarvesterPlugin
-    from app.plugins.recon.sherlock import SherlockPlugin
+    from app.plugins.recon.httpx import HttpxPlugin
+    from app.plugins.recon.masscan import MasscanPlugin
+    from app.plugins.recon.naabu import NaabuPlugin
 
     # -- Active recon --
     from app.plugins.recon.nmap import NmapPlugin
-    from app.plugins.recon.masscan import MasscanPlugin
-    from app.plugins.recon.naabu import NaabuPlugin
     from app.plugins.recon.rustscan import RustScanPlugin
+    from app.plugins.recon.sherlock import SherlockPlugin
+
+    # -- Passive recon --
+    from app.plugins.recon.subfinder import SubfinderPlugin
+    from app.plugins.recon.theharvester import TheHarvesterPlugin
+    from app.plugins.recon.waybackurls import WaybackurlsPlugin
+    from app.plugins.web.feroxbuster import FeroxbusterPlugin
+    from app.plugins.web.ffuf import FfufPlugin
+    from app.plugins.web.gobuster import GobusterPlugin
+    from app.plugins.web.katana import KatanaPlugin
+    from app.plugins.web.nikto import NiktoPlugin
 
     # -- Web testing --
     from app.plugins.web.nuclei import NucleiPlugin
-    from app.plugins.web.zap import ZAPPlugin
-    from app.plugins.web.ffuf import FfufPlugin
-    from app.plugins.web.feroxbuster import FeroxbusterPlugin
-    from app.plugins.web.katana import KatanaPlugin
-    from app.plugins.web.gobuster import GobusterPlugin
-    from app.plugins.web.wapiti import WapitiPlugin
-    from app.plugins.web.nikto import NiktoPlugin
     from app.plugins.web.sslyze import SslyzePlugin
     from app.plugins.web.testssl import TestsslPlugin
-
-    # -- Network testing --
-    from app.plugins.network.enum4linux_ng import Enum4linuxNgPlugin
-    from app.plugins.network.netexec import NetExecPlugin
-    from app.plugins.network.smbmap import SmbmapPlugin
-    from app.plugins.network.ldapsearch import LdapsearchPlugin
-    from app.plugins.network.onesixtyone import OnesixtyonePlugin
+    from app.plugins.web.wapiti import WapitiPlugin
+    from app.plugins.web.zap import ZAPPlugin
 
     plugins = [
         # passive recon
-        SubfinderPlugin, AmassPlugin, AssetfinderPlugin, DnsxPlugin,
-        HttpxPlugin, WaybackurlsPlugin, GauPlugin, TheHarvesterPlugin, SherlockPlugin,
+        SubfinderPlugin,
+        AmassPlugin,
+        AssetfinderPlugin,
+        DnsxPlugin,
+        HttpxPlugin,
+        WaybackurlsPlugin,
+        GauPlugin,
+        TheHarvesterPlugin,
+        SherlockPlugin,
         # active recon
-        NmapPlugin, MasscanPlugin, NaabuPlugin, RustScanPlugin,
+        NmapPlugin,
+        MasscanPlugin,
+        NaabuPlugin,
+        RustScanPlugin,
         # web
-        NucleiPlugin, ZAPPlugin, FfufPlugin, FeroxbusterPlugin, KatanaPlugin,
-        GobusterPlugin, WapitiPlugin, NiktoPlugin, SslyzePlugin, TestsslPlugin,
+        NucleiPlugin,
+        ZAPPlugin,
+        FfufPlugin,
+        FeroxbusterPlugin,
+        KatanaPlugin,
+        GobusterPlugin,
+        WapitiPlugin,
+        NiktoPlugin,
+        SslyzePlugin,
+        TestsslPlugin,
         # network
-        Enum4linuxNgPlugin, NetExecPlugin, SmbmapPlugin, LdapsearchPlugin, OnesixtyonePlugin,
+        Enum4linuxNgPlugin,
+        NetExecPlugin,
+        SmbmapPlugin,
+        LdapsearchPlugin,
+        OnesixtyonePlugin,
     ]
 
     # -- Cloud (opt-in) --
     if get_settings().ENABLE_CLOUD_MODULES:
+        from app.plugins.cloud.cloudsploit import CloudSploitPlugin
         from app.plugins.cloud.prowler import ProwlerPlugin
         from app.plugins.cloud.scoutsuite import ScoutSuitePlugin
-        from app.plugins.cloud.cloudsploit import CloudSploitPlugin
+
         plugins.extend([ProwlerPlugin, ScoutSuitePlugin, CloudSploitPlugin])
 
     for plugin_cls in plugins:
@@ -108,49 +132,71 @@ def get_plugin_class(name: str) -> type | None:
 def _load_plugin_classes() -> None:
     """Lazily load all plugin classes into the lookup dict."""
     from app.config import get_settings
-
-    from app.plugins.recon.subfinder import SubfinderPlugin
+    from app.plugins.network.enum4linux_ng import Enum4linuxNgPlugin
+    from app.plugins.network.ldapsearch import LdapsearchPlugin
+    from app.plugins.network.netexec import NetExecPlugin
+    from app.plugins.network.onesixtyone import OnesixtyonePlugin
+    from app.plugins.network.smbmap import SmbmapPlugin
     from app.plugins.recon.amass import AmassPlugin
     from app.plugins.recon.assetfinder import AssetfinderPlugin
     from app.plugins.recon.dnsx import DnsxPlugin
-    from app.plugins.recon.httpx import HttpxPlugin
-    from app.plugins.recon.waybackurls import WaybackurlsPlugin
     from app.plugins.recon.gau import GauPlugin
-    from app.plugins.recon.theharvester import TheHarvesterPlugin
-    from app.plugins.recon.sherlock import SherlockPlugin
-    from app.plugins.recon.nmap import NmapPlugin
+    from app.plugins.recon.httpx import HttpxPlugin
     from app.plugins.recon.masscan import MasscanPlugin
     from app.plugins.recon.naabu import NaabuPlugin
+    from app.plugins.recon.nmap import NmapPlugin
     from app.plugins.recon.rustscan import RustScanPlugin
-    from app.plugins.web.nuclei import NucleiPlugin
-    from app.plugins.web.zap import ZAPPlugin
-    from app.plugins.web.ffuf import FfufPlugin
+    from app.plugins.recon.sherlock import SherlockPlugin
+    from app.plugins.recon.subfinder import SubfinderPlugin
+    from app.plugins.recon.theharvester import TheHarvesterPlugin
+    from app.plugins.recon.waybackurls import WaybackurlsPlugin
     from app.plugins.web.feroxbuster import FeroxbusterPlugin
-    from app.plugins.web.katana import KatanaPlugin
+    from app.plugins.web.ffuf import FfufPlugin
     from app.plugins.web.gobuster import GobusterPlugin
-    from app.plugins.web.wapiti import WapitiPlugin
+    from app.plugins.web.katana import KatanaPlugin
     from app.plugins.web.nikto import NiktoPlugin
+    from app.plugins.web.nuclei import NucleiPlugin
     from app.plugins.web.sslyze import SslyzePlugin
     from app.plugins.web.testssl import TestsslPlugin
-    from app.plugins.network.enum4linux_ng import Enum4linuxNgPlugin
-    from app.plugins.network.netexec import NetExecPlugin
-    from app.plugins.network.smbmap import SmbmapPlugin
-    from app.plugins.network.ldapsearch import LdapsearchPlugin
-    from app.plugins.network.onesixtyone import OnesixtyonePlugin
+    from app.plugins.web.wapiti import WapitiPlugin
+    from app.plugins.web.zap import ZAPPlugin
 
     all_cls = [
-        SubfinderPlugin, AmassPlugin, AssetfinderPlugin, DnsxPlugin,
-        HttpxPlugin, WaybackurlsPlugin, GauPlugin, TheHarvesterPlugin, SherlockPlugin,
-        NmapPlugin, MasscanPlugin, NaabuPlugin, RustScanPlugin,
-        NucleiPlugin, ZAPPlugin, FfufPlugin, FeroxbusterPlugin, KatanaPlugin,
-        GobusterPlugin, WapitiPlugin, NiktoPlugin, SslyzePlugin, TestsslPlugin,
-        Enum4linuxNgPlugin, NetExecPlugin, SmbmapPlugin, LdapsearchPlugin, OnesixtyonePlugin,
+        SubfinderPlugin,
+        AmassPlugin,
+        AssetfinderPlugin,
+        DnsxPlugin,
+        HttpxPlugin,
+        WaybackurlsPlugin,
+        GauPlugin,
+        TheHarvesterPlugin,
+        SherlockPlugin,
+        NmapPlugin,
+        MasscanPlugin,
+        NaabuPlugin,
+        RustScanPlugin,
+        NucleiPlugin,
+        ZAPPlugin,
+        FfufPlugin,
+        FeroxbusterPlugin,
+        KatanaPlugin,
+        GobusterPlugin,
+        WapitiPlugin,
+        NiktoPlugin,
+        SslyzePlugin,
+        TestsslPlugin,
+        Enum4linuxNgPlugin,
+        NetExecPlugin,
+        SmbmapPlugin,
+        LdapsearchPlugin,
+        OnesixtyonePlugin,
     ]
 
     if get_settings().ENABLE_CLOUD_MODULES:
+        from app.plugins.cloud.cloudsploit import CloudSploitPlugin
         from app.plugins.cloud.prowler import ProwlerPlugin
         from app.plugins.cloud.scoutsuite import ScoutSuitePlugin
-        from app.plugins.cloud.cloudsploit import CloudSploitPlugin
+
         all_cls.extend([ProwlerPlugin, ScoutSuitePlugin, CloudSploitPlugin])
 
     for cls in all_cls:

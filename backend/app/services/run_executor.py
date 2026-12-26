@@ -1,9 +1,10 @@
 """Run executor: executes an EngagementRun's plugin pipeline as a background task."""
+
 from __future__ import annotations
 
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
 
@@ -119,7 +120,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
 
             # Transition to running
             run.status = RunStatus.running.value
-            run.started_at = datetime.now(timezone.utc)
+            run.started_at = datetime.now(UTC)
             run.checkpoint = {
                 "completed_plugins": [],
                 "current_plugin": None,
@@ -138,7 +139,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
                 logger.warning("run_executor.no_plugins", run_id=str(run_id))
                 run.status = RunStatus.failed.value
                 run.error_message = "No plugins configured in pipeline."
-                run.completed_at = datetime.now(timezone.utc)
+                run.completed_at = datetime.now(UTC)
                 await db.commit()
                 return
 
@@ -159,6 +160,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
 
             def _make_publish(plugin_name: str):
                 """Return an async publish callback that appends to log_lines."""
+
                 async def publish(event: dict) -> None:
                     evt_type = event.get("type", "")
                     tool = event.get("tool", plugin_name)
@@ -173,6 +175,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
                     elif evt_type == "error":
                         msg = event.get("message", "error")
                         log_lines.append(f"[{tool}] ERROR: {msg}")
+
                 return publish
 
             for plugin_name in plugin_names:
@@ -202,9 +205,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
 
                 # Read the engagement and scope again for every tool: either may have
                 # changed since the run was requested.
-                engagement = await db.get(
-                    Engagement, run.engagement_id, populate_existing=True
-                )
+                engagement = await db.get(Engagement, run.engagement_id, populate_existing=True)
                 blocked = engagement_block_reason(engagement) or plugin_block_reason(
                     engagement, plugin_name, plugin_cls.manifest.is_intrusive
                 )
@@ -262,11 +263,19 @@ async def execute_run(run_id: uuid.UUID) -> None:
                         duration = result.get("duration_seconds", 0)
                         log_lines.append(
                             f"[{plugin_name}] Done in {duration}s"
-                            + (f" — exit {result.get('exit_code')}" if result.get("exit_code") is not None else "")
+                            + (
+                                f" — exit {result.get('exit_code')}"
+                                if result.get("exit_code") is not None
+                                else ""
+                            )
                         )
-                        suggested_count = await _create_suggested_findings(db, run, plugin_name, result, target)
+                        suggested_count = await _create_suggested_findings(
+                            db, run, plugin_name, result, target
+                        )
                         if suggested_count:
-                            log_lines.append(f"[{plugin_name}] Created {suggested_count} suggested finding(s)")
+                            log_lines.append(
+                                f"[{plugin_name}] Created {suggested_count} suggested finding(s)"
+                            )
 
                     logger.info(
                         "run_executor.plugin_done",
@@ -300,16 +309,18 @@ async def execute_run(run_id: uuid.UUID) -> None:
 
             # Final status — skipped counts as an error for overall status
             all_ok = not errors and all(
-                r.get("status") not in ("error", "skipped")
-                for r in results.values()
+                r.get("status") not in ("error", "skipped") for r in results.values()
             )
             if not await _is_cancelled(db, run):
                 run.status = RunStatus.completed.value if all_ok else RunStatus.failed.value
-                run.completed_at = datetime.now(timezone.utc)
+                run.completed_at = datetime.now(UTC)
             run.checkpoint = {
                 **run.checkpoint,
                 "current_plugin": None,
-                "results": {k: {ek: ev for ek, ev in v.items() if ek != "parsed"} for k, v in results.items()},
+                "results": {
+                    k: {ek: ev for ek, ev in v.items() if ek != "parsed"}
+                    for k, v in results.items()
+                },
                 "logs": log_lines[-_MAX_LOG_LINES:],
             }
             if errors:
@@ -341,7 +352,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
                     ):
                         run2.status = RunStatus.failed.value
                         run2.error_message = f"Executor crashed: {exc}"
-                        run2.completed_at = datetime.now(timezone.utc)
+                        run2.completed_at = datetime.now(UTC)
                         await db2.commit()
             except Exception:
                 pass

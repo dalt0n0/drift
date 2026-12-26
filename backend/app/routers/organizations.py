@@ -1,4 +1,5 @@
 """Organizations router: CRUD for client organizations."""
+
 from __future__ import annotations
 
 import math
@@ -10,7 +11,7 @@ from sqlalchemy import func, or_, select, true
 
 from app.core import audit as audit_svc
 from app.core.access import not_found, problem, sees_everything, visible_engagements
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role, role_from_str
 from app.models.engagement import Engagement
 from app.models.organization import Organization
@@ -60,9 +61,12 @@ async def create_organization(
     db.add(org)
     await db.flush()
     await audit_svc.log(
-        db, action="organization.create", actor_id=current_user.id,
+        db,
+        action="organization.create",
+        actor_id=current_user.id,
         actor_ip=audit_svc.get_client_ip(request),
-        resource_type="organization", resource_id=str(org.id),
+        resource_type="organization",
+        resource_id=str(org.id),
         after_state={"name": org.name},
         request_id=request.headers.get("x-request-id"),
     )
@@ -77,11 +81,17 @@ async def list_organizations(
     page_size: int = Query(default=100, ge=1, le=200),
 ):
     require_role(current_user.role, Role.viewer)
-    count_result = await db.execute(select(func.count(Organization.id)).where(_visible(current_user)))
+    count_result = await db.execute(
+        select(func.count(Organization.id)).where(_visible(current_user))
+    )
     total = count_result.scalar_one()
     offset = (page - 1) * page_size
     result = await db.execute(
-        select(Organization).where(_visible(current_user)).order_by(Organization.name).offset(offset).limit(page_size)
+        select(Organization)
+        .where(_visible(current_user))
+        .order_by(Organization.name)
+        .offset(offset)
+        .limit(page_size)
     )
     orgs = result.scalars().all()
     return OrganizationListResponse(
@@ -119,9 +129,12 @@ async def update_organization(
     if body.website is not None:
         org.website = body.website
     await audit_svc.log(
-        db, action="organization.update", actor_id=current_user.id,
+        db,
+        action="organization.update",
+        actor_id=current_user.id,
         actor_ip=audit_svc.get_client_ip(request),
-        resource_type="organization", resource_id=str(org_id),
+        resource_type="organization",
+        resource_id=str(org_id),
         request_id=request.headers.get("x-request-id"),
     )
     return org
@@ -137,9 +150,12 @@ async def delete_organization(
     require_role(current_user.role, Role.lead)
     org = await _load(db, current_user, org_id)
     await audit_svc.log(
-        db, action="organization.delete", actor_id=current_user.id,
+        db,
+        action="organization.delete",
+        actor_id=current_user.id,
         actor_ip=audit_svc.get_client_ip(request),
-        resource_type="organization", resource_id=str(org_id),
+        resource_type="organization",
+        resource_id=str(org_id),
         before_state={"name": org.name},
         request_id=request.headers.get("x-request-id"),
     )

@@ -1,4 +1,5 @@
 """Sherlock: find social media accounts by username."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -38,20 +39,24 @@ class SherlockPlugin(BasePlugin):
                 if isinstance(sites, dict):
                     for site_name, info in sites.items():
                         if isinstance(info, dict) and info.get("status") == "Claimed":
-                            profiles.append({
-                                "username": username,
-                                "site": site_name,
-                                "url": info.get("url_user", ""),
-                            })
+                            profiles.append(
+                                {
+                                    "username": username,
+                                    "site": site_name,
+                                    "url": info.get("url_user", ""),
+                                }
+                            )
         except json.JSONDecodeError:
             # Fallback: parse line-by-line text output
             for line in result.stdout.splitlines():
                 line = line.strip()
                 if line.startswith("[+]") or line.startswith("http"):
-                    profiles.append({
-                        "url": line.lstrip("[+] ").strip(),
-                        "source": "sherlock",
-                    })
+                    profiles.append(
+                        {
+                            "url": line.lstrip("[+] ").strip(),
+                            "source": "sherlock",
+                        }
+                    )
 
         return {
             "results": profiles,

@@ -1,16 +1,18 @@
 """Reports router: generate and download engagement reports."""
+
 from __future__ import annotations
 
 import uuid
+from datetime import UTC
 
 import structlog
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import Response
 from sqlalchemy import select
 
 from app.core import audit as audit_svc
 from app.core.access import get_engagement
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.finding import Finding
 from app.models.scope import ScopeItem
@@ -69,7 +71,9 @@ async def generate_report(
 
     try:
         if fmt == "json":
-            report_bytes, actual_mime = reporting.generate_json_report(engagement, findings, scope_items)
+            report_bytes, actual_mime = reporting.generate_json_report(
+                engagement, findings, scope_items
+            )
         elif fmt == "csv":
             report_bytes, actual_mime = reporting.generate_csv_report(engagement, findings)
         elif fmt == "sarif":
@@ -90,8 +94,12 @@ async def generate_report(
         logger.error("reports.generate_error", engagement_id=str(engagement_id), error=str(exc))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"type": "about:blank", "title": "Report Error",
-                    "status": 500, "detail": f"Report generation failed: {exc}"},
+            detail={
+                "type": "about:blank",
+                "title": "Report Error",
+                "status": 500,
+                "detail": f"Report generation failed: {exc}",
+            },
         )
 
     await audit_svc.log(
@@ -109,10 +117,9 @@ async def generate_report(
 
     # Store in MinIO asynchronously (non-blocking — don't fail the response if storage fails)
     import asyncio
+
     asyncio.create_task(
-        reporting.store_report_minio(
-            report_bytes, str(engagement_id), report_type, _FILE_EXTS[fmt]
-        )
+        reporting.store_report_minio(report_bytes, str(engagement_id), report_type, _FILE_EXTS[fmt])
     )
 
     # If WeasyPrint was unavailable the PDF fell back to HTML — fix the extension
@@ -144,14 +151,14 @@ async def get_sbom(
     await get_engagement(db, current_user, engagement_id)
 
     import json
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     sbom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
         "version": 1,
         "metadata": {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "tools": [{"vendor": "Drift", "name": "Drift", "version": "0.1.0"}],
             "component": {
                 "type": "application",
@@ -167,13 +174,16 @@ async def get_sbom(
     return Response(
         content=json.dumps(sbom, indent=2).encode("utf-8"),
         media_type="application/json",
-        headers={"Content-Disposition": f'attachment; filename="drift_sbom_{engagement_id}.cdx.json"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="drift_sbom_{engagement_id}.cdx.json"'
+        },
     )
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 async def _get_findings(db: DB, engagement_id: uuid.UUID) -> list[Finding]:
     result = await db.execute(
@@ -187,7 +197,5 @@ async def _get_findings(db: DB, engagement_id: uuid.UUID) -> list[Finding]:
 
 
 async def _get_scope(db: DB, engagement_id: uuid.UUID) -> list[ScopeItem]:
-    result = await db.execute(
-        select(ScopeItem).where(ScopeItem.engagement_id == engagement_id)
-    )
+    result = await db.execute(select(ScopeItem).where(ScopeItem.engagement_id == engagement_id))
     return list(result.scalars().all())

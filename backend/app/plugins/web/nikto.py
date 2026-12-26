@@ -1,4 +1,5 @@
 """Nikto: web server scanner."""
+
 from __future__ import annotations
 
 import re
@@ -28,9 +29,11 @@ class NiktoPlugin(BasePlugin):
         target = targets[0] if targets else ""
         return [
             "nikto",
-            "-h", target,
+            "-h",
+            target,
             "-nointeractive",
-            "-Tuning", "x",  # all checks
+            "-Tuning",
+            "x",  # all checks
         ]
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
@@ -40,11 +43,11 @@ class NiktoPlugin(BasePlugin):
         # Parse nikto text output lines like:
         # + /path: Description of finding (OSVDB-12345)
         _SKIP_PATH = re.compile(
-            r'^(\d|Server|Retrieved|No CGI|Allowed HTTP|Target IP|Target Host|Target Port|End Time|Start Time)',
+            r"^(\d|Server|Retrieved|No CGI|Allowed HTTP|Target IP|Target Host|Target Port|End Time|Start Time)",
             re.IGNORECASE,
         )
         _SKIP_MSG = re.compile(
-            r'(\d+\s+errors?\s+and\s+\d+\s+items?\s+reported|\d+\s+host.{0,20}test|\d{2}:\d{2}:\d{2})',
+            r"(\d+\s+errors?\s+and\s+\d+\s+items?\s+reported|\d+\s+host.{0,20}test|\d{2}:\d{2}:\d{2})",
             re.IGNORECASE,
         )
         pattern = re.compile(r"^\+\s+(.+?):\s+(.+)$", re.MULTILINE)
@@ -54,23 +57,49 @@ class NiktoPlugin(BasePlugin):
             if _SKIP_PATH.match(path) or _SKIP_MSG.search(msg) or _SKIP_MSG.search(path):
                 continue
             osvdb_match = re.search(r"OSVDB-(\d+)", msg)
-            findings.append({
-                "path": path,
-                "msg": msg,
-                "osvdb": osvdb_match.group(1) if osvdb_match else "",
-                "severity": _infer_severity(msg),
-            })
+            findings.append(
+                {
+                    "path": path,
+                    "msg": msg,
+                    "osvdb": osvdb_match.group(1) if osvdb_match else "",
+                    "severity": _infer_severity(msg),
+                }
+            )
 
         return {"findings": findings, "total": len(findings)}
 
 
 def _infer_severity(msg: str) -> str:
     msg_l = msg.lower()
-    if any(k in msg_l for k in ("remote file inclusion", "rfi", "rce", "remote code", "shell", "backdoor")):
+    if any(
+        k in msg_l
+        for k in ("remote file inclusion", "rfi", "rce", "remote code", "shell", "backdoor")
+    ):
         return "critical"
-    if any(k in msg_l for k in ("sql injection", "sqli", "xss", "cross-site", "directory traversal", "lfi", "path traversal")):
+    if any(
+        k in msg_l
+        for k in (
+            "sql injection",
+            "sqli",
+            "xss",
+            "cross-site",
+            "directory traversal",
+            "lfi",
+            "path traversal",
+        )
+    ):
         return "high"
-    if any(k in msg_l for k in ("csrf", "clickjacking", "default credential", "default password", "weak", "insecure")):
+    if any(
+        k in msg_l
+        for k in (
+            "csrf",
+            "clickjacking",
+            "default credential",
+            "default password",
+            "weak",
+            "insecure",
+        )
+    ):
         return "medium"
     if any(k in msg_l for k in ("information disclosure", "version", "banner", "header", "cookie")):
         return "low"

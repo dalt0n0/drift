@@ -1,4 +1,5 @@
 """Prowler: AWS/Azure/GCP security assessment tool."""
+
 from __future__ import annotations
 
 import json
@@ -40,8 +41,10 @@ class ProwlerPlugin(BasePlugin):
         cmd = [
             "prowler",
             provider,
-            "-M", "json",
-            "-o", "/dev/stdout",
+            "-M",
+            "json",
+            "-o",
+            "/dev/stdout",
             "--quiet",
         ]
         if profile:
@@ -64,22 +67,28 @@ class ProwlerPlugin(BasePlugin):
                 status = data.get("Status", data.get("status", "PASS"))
                 if status.upper() in ("PASS", "MANUAL"):
                     continue
-                severity_raw = (data.get("Severity") or data.get("severity") or "informational").lower()
-                findings.append({
-                    "check_id": data.get("CheckID", data.get("check_id", "")),
-                    "check_title": data.get("CheckTitle", data.get("check_title", "")),
-                    "severity": _PROWLER_SEVERITY_MAP.get(severity_raw, "info"),
-                    "status": status,
-                    "service": data.get("ServiceName", data.get("service_name", "")),
-                    "region": data.get("Region", data.get("region", "")),
-                    "account_id": data.get("AccountId", data.get("account_id", "")),
-                    "resource_arn": data.get("ResourceArn", data.get("resource_arn", "")),
-                    "resource_id": data.get("ResourceId", data.get("resource_id", "")),
-                    "description": data.get("Description", data.get("description", "")),
-                    "risk": data.get("Risk", data.get("risk", "")),
-                    "recommendation": data.get("Recommendation", data.get("recommendation", "")),
-                    "compliance": data.get("Compliance", {}),
-                })
+                severity_raw = (
+                    data.get("Severity") or data.get("severity") or "informational"
+                ).lower()
+                findings.append(
+                    {
+                        "check_id": data.get("CheckID", data.get("check_id", "")),
+                        "check_title": data.get("CheckTitle", data.get("check_title", "")),
+                        "severity": _PROWLER_SEVERITY_MAP.get(severity_raw, "info"),
+                        "status": status,
+                        "service": data.get("ServiceName", data.get("service_name", "")),
+                        "region": data.get("Region", data.get("region", "")),
+                        "account_id": data.get("AccountId", data.get("account_id", "")),
+                        "resource_arn": data.get("ResourceArn", data.get("resource_arn", "")),
+                        "resource_id": data.get("ResourceId", data.get("resource_id", "")),
+                        "description": data.get("Description", data.get("description", "")),
+                        "risk": data.get("Risk", data.get("risk", "")),
+                        "recommendation": data.get(
+                            "Recommendation", data.get("recommendation", "")
+                        ),
+                        "compliance": data.get("Compliance", {}),
+                    }
+                )
             except (json.JSONDecodeError, AttributeError):
                 continue
 

@@ -1,12 +1,11 @@
 """ToolRunner: async subprocess execution with timeout and graceful kill."""
+
 from __future__ import annotations
 
 import asyncio
-import signal
 import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
-from typing import Any
 
 import structlog
 
@@ -141,18 +140,14 @@ class ToolRunner:
                 proc.stdin.close()
 
         try:
-            stdout_task = asyncio.create_task(
-                _read_stream(proc.stdout, stdout_lines, "stdout")
-            )
-            stderr_task = asyncio.create_task(
-                _read_stream(proc.stderr, stderr_lines, "stderr")
-            )
+            stdout_task = asyncio.create_task(_read_stream(proc.stdout, stdout_lines, "stdout"))
+            stderr_task = asyncio.create_task(_read_stream(proc.stderr, stderr_lines, "stderr"))
 
             await asyncio.wait_for(
                 asyncio.gather(_write_stdin(), stdout_task, stderr_task, proc.wait()),
                 timeout=self.timeout,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             timed_out = True
             logger.warning(
                 "tool_runner.timeout",
@@ -160,11 +155,13 @@ class ToolRunner:
                 pid=proc.pid,
                 timeout=self.timeout,
             )
-            await self._emit({
-                "type": "error",
-                "tool": tool_name,
-                "message": f"Timed out after {self.timeout}s",
-            })
+            await self._emit(
+                {
+                    "type": "error",
+                    "tool": tool_name,
+                    "message": f"Timed out after {self.timeout}s",
+                }
+            )
             await self._graceful_kill(proc)
 
         duration = time.monotonic() - start_time
@@ -189,13 +186,15 @@ class ToolRunner:
             stderr_lines=len(stderr_lines),
         )
 
-        await self._emit({
-            "type": "progress",
-            "tool": tool_name,
-            "status": "timeout" if timed_out else ("success" if exit_code == 0 else "error"),
-            "exit_code": exit_code,
-            "duration": result.duration_seconds,
-        })
+        await self._emit(
+            {
+                "type": "progress",
+                "tool": tool_name,
+                "status": "timeout" if timed_out else ("success" if exit_code == 0 else "error"),
+                "exit_code": exit_code,
+                "duration": result.duration_seconds,
+            }
+        )
 
         return result
 
@@ -209,7 +208,7 @@ class ToolRunner:
 
         try:
             await asyncio.wait_for(proc.wait(), timeout=_KILL_GRACE_SECONDS)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             try:
                 proc.kill()
             except ProcessLookupError:

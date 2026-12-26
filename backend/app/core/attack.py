@@ -1,4 +1,5 @@
 """MITRE ATT&CK technique tagging for findings."""
+
 from __future__ import annotations
 
 # Keyword -> list[technique_id] mapping (ATT&CK Enterprise)

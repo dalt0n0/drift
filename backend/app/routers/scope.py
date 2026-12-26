@@ -1,4 +1,5 @@
 """Scope management router for engagements."""
+
 from __future__ import annotations
 
 import uuid
@@ -9,10 +10,10 @@ from sqlalchemy import select
 
 from app.core import audit as audit_svc
 from app.core.access import get_engagement
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.engagement import Engagement
-from app.models.scope import ScopeItem, ScopeValidator, ScopeValidationError
+from app.models.scope import ScopeItem, ScopeValidationError, ScopeValidator
 from app.schemas.engagement import (
     ScopeItemBatchRequest,
     ScopeItemCreateRequest,

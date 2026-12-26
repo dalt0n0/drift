@@ -1,9 +1,9 @@
 """Plugin manifest and registry with dependency DAG topological sort."""
+
 from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -125,9 +125,7 @@ class PluginRegistry:
         if len(sorted_order) != len(names):
             # Find cycle participants
             remaining = names - set(sorted_order)
-            raise CyclicDependencyError(
-                f"Cyclic dependency detected among plugins: {remaining}"
-            )
+            raise CyclicDependencyError(f"Cyclic dependency detected among plugins: {remaining}")
 
         return sorted_order
 

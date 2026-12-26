@@ -2,6 +2,7 @@
 
 Requires the full stack + e2e targets (see conftest.py).
 """
+
 from __future__ import annotations
 
 import time
@@ -31,19 +32,25 @@ def _poll_run(api: httpx.Client, engagement_id: str, run_id: str) -> dict:
 @pytest.fixture(scope="module")
 def dvwa_engagement(api: httpx.Client) -> dict:
     name = f"e2e-dvwa-{uuid.uuid4().hex[:8]}"
-    r = api.post("/api/engagements", json={
-        "name": name,
-        "description": "E2E scan of DVWA",
-        "target": "localhost",
-    })
+    r = api.post(
+        "/api/engagements",
+        json={
+            "name": name,
+            "description": "E2E scan of DVWA",
+            "target": "localhost",
+        },
+    )
     assert r.status_code in (200, 201), r.text
     eng = r.json()
 
-    api.post(f"/api/engagements/{eng['id']}/scope", json={
-        "type": "url",
-        "value": DVWA_URL,
-        "notes": "E2E DVWA target",
-    })
+    api.post(
+        f"/api/engagements/{eng['id']}/scope",
+        json={
+            "type": "url",
+            "value": DVWA_URL,
+            "notes": "E2E DVWA target",
+        },
+    )
 
     return eng
 
@@ -69,10 +76,13 @@ class TestNiktoPlugin:
     @pytest.fixture(scope="class")
     def nikto_run(self, api: httpx.Client, dvwa_engagement: dict) -> dict:
         eng_id = dvwa_engagement["id"]
-        r = api.post(f"/api/engagements/{eng_id}/runs", json={
-            "plugin": "nikto_scan",
-            "params": {"target": DVWA_URL, "flags": "-Tuning 1 2 3 -maxtime 120s"},
-        })
+        r = api.post(
+            f"/api/engagements/{eng_id}/runs",
+            json={
+                "plugin": "nikto_scan",
+                "params": {"target": DVWA_URL, "flags": "-Tuning 1 2 3 -maxtime 120s"},
+            },
+        )
         assert r.status_code in (200, 201, 202), r.text
         run_id = r.json()["id"]
         return _poll_run(api, eng_id, run_id)
@@ -95,21 +105,26 @@ class TestGobusterPlugin:
     @pytest.fixture(scope="class")
     def gobuster_run(self, api: httpx.Client, dvwa_engagement: dict) -> dict:
         eng_id = dvwa_engagement["id"]
-        r = api.post(f"/api/engagements/{eng_id}/runs", json={
-            "plugin": "gobuster_dir",
-            "params": {
-                "target": DVWA_URL,
-                "wordlist": "/usr/share/wordlists/dirb/small.txt",
-                "extensions": "php,html",
-                "threads": "10",
+        r = api.post(
+            f"/api/engagements/{eng_id}/runs",
+            json={
+                "plugin": "gobuster_dir",
+                "params": {
+                    "target": DVWA_URL,
+                    "wordlist": "/usr/share/wordlists/dirb/small.txt",
+                    "extensions": "php,html",
+                    "threads": "10",
+                },
             },
-        })
+        )
         assert r.status_code in (200, 201, 202), r.text
         run_id = r.json()["id"]
         return _poll_run(api, eng_id, run_id)
 
     def test_run_completed(self, gobuster_run):
-        assert gobuster_run["status"] == "completed", f"gobuster failed: {gobuster_run.get('error')}"
+        assert (
+            gobuster_run["status"] == "completed"
+        ), f"gobuster failed: {gobuster_run.get('error')}"
 
     def test_found_login_php(self, gobuster_run):
         stdout = gobuster_run.get("stdout", "")
@@ -122,14 +137,19 @@ class TestScopeBoundaryEnforcement:
 
     def test_out_of_scope_target_rejected(self, api: httpx.Client, dvwa_engagement: dict):
         eng_id = dvwa_engagement["id"]
-        r = api.post(f"/api/engagements/{eng_id}/runs", json={
-            "plugin": "httpx_probe",
-            "params": {"target": "https://example.com"},  # not in scope
-        })
-        # Must be rejected: 400 (validation) or 403 (scope guard)
-        assert r.status_code in (400, 403, 422), (
-            f"Expected scope rejection, got {r.status_code}: {r.text}"
+        r = api.post(
+            f"/api/engagements/{eng_id}/runs",
+            json={
+                "plugin": "httpx_probe",
+                "params": {"target": "https://example.com"},  # not in scope
+            },
         )
+        # Must be rejected: 400 (validation) or 403 (scope guard)
+        assert r.status_code in (
+            400,
+            403,
+            422,
+        ), f"Expected scope rejection, got {r.status_code}: {r.text}"
 
 
 class TestAuditTrail:

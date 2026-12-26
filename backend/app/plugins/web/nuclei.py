@@ -1,4 +1,5 @@
 """Nuclei: fast template-based vulnerability scanner."""
+
 from __future__ import annotations
 
 import json
@@ -30,7 +31,8 @@ class NucleiPlugin(BasePlugin):
             "nuclei",
             "-jsonl",
             "-silent",
-            "-severity", severities,
+            "-severity",
+            severities,
         ]
         for target in targets:
             cmd.extend(["-u", target])
@@ -49,23 +51,25 @@ class NucleiPlugin(BasePlugin):
             try:
                 data = json.loads(line)
                 info = data.get("info", {})
-                findings.append({
-                    "name": info.get("name", ""),
-                    "severity": info.get("severity", "info"),
-                    "matched_at": data.get("matched-at", ""),
-                    "template_id": data.get("template-id", ""),
-                    "type": data.get("type", ""),
-                    "host": data.get("host", ""),
-                    "ip": data.get("ip", ""),
-                    "description": info.get("description", ""),
-                    "reference": info.get("reference", []),
-                    "cvss_score": info.get("classification", {}).get("cvss-score"),
-                    "cve_id": info.get("classification", {}).get("cve-id", []),
-                    "tags": info.get("tags", []),
-                    "curl_command": data.get("curl-command", ""),
-                    "request": data.get("request", ""),
-                    "response": data.get("response", "")[:2000] if data.get("response") else "",
-                })
+                findings.append(
+                    {
+                        "name": info.get("name", ""),
+                        "severity": info.get("severity", "info"),
+                        "matched_at": data.get("matched-at", ""),
+                        "template_id": data.get("template-id", ""),
+                        "type": data.get("type", ""),
+                        "host": data.get("host", ""),
+                        "ip": data.get("ip", ""),
+                        "description": info.get("description", ""),
+                        "reference": info.get("reference", []),
+                        "cvss_score": info.get("classification", {}).get("cvss-score"),
+                        "cve_id": info.get("classification", {}).get("cve-id", []),
+                        "tags": info.get("tags", []),
+                        "curl_command": data.get("curl-command", ""),
+                        "request": data.get("request", ""),
+                        "response": data.get("response", "")[:2000] if data.get("response") else "",
+                    }
+                )
             except (json.JSONDecodeError, AttributeError):
                 continue
 

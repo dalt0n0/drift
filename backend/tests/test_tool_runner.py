@@ -1,7 +1,7 @@
 """Tests for ToolRunner: async subprocess execution."""
+
 from __future__ import annotations
 
-import asyncio
 import sys
 
 import pytest
@@ -22,9 +22,7 @@ class TestToolRunner:
 
     async def test_run_captures_stderr(self):
         runner = ToolRunner(timeout=10)
-        result = await runner.run(
-            [sys.executable, "-c", "import sys; sys.stderr.write('err\\n')"]
-        )
+        result = await runner.run([sys.executable, "-c", "import sys; sys.stderr.write('err\\n')"])
         assert result.exit_code == 0
         assert "err" in result.stderr
 
@@ -35,9 +33,7 @@ class TestToolRunner:
 
     async def test_run_timeout(self):
         runner = ToolRunner(timeout=1)
-        result = await runner.run(
-            [sys.executable, "-c", "import time; time.sleep(30)"]
-        )
+        result = await runner.run([sys.executable, "-c", "import time; time.sleep(30)"])
         assert result.timed_out is True
 
     async def test_run_binary_not_found(self):
@@ -57,9 +53,7 @@ class TestToolRunner:
             events.append(event)
 
         runner = ToolRunner(timeout=10, publish=mock_publish)
-        result = await runner.run(
-            [sys.executable, "-c", "print('line1'); print('line2')"]
-        )
+        result = await runner.run([sys.executable, "-c", "print('line1'); print('line2')"])
         assert result.exit_code == 0
         # Should have progress + output + progress events
         progress_events = [e for e in events if e.get("type") == "progress"]
@@ -69,9 +63,7 @@ class TestToolRunner:
 
     async def test_run_multiline_output(self):
         runner = ToolRunner(timeout=10)
-        result = await runner.run(
-            [sys.executable, "-c", "for i in range(10): print(f'line {i}')"]
-        )
+        result = await runner.run([sys.executable, "-c", "for i in range(10): print(f'line {i}')"])
         assert result.exit_code == 0
         lines = result.stdout.strip().splitlines()
         assert len(lines) == 10

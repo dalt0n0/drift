@@ -1,4 +1,5 @@
 """Tests for RateLimiter: in-memory token-bucket rate limiting."""
+
 from __future__ import annotations
 
 import asyncio
@@ -76,9 +77,7 @@ class TestRateLimiterInMemory:
                 results.append(f"timeout-{worker_id}")
 
         # Run 4 workers with max_concurrent=2
-        tasks = [
-            asyncio.create_task(worker("test", i)) for i in range(4)
-        ]
+        tasks = [asyncio.create_task(worker("test", i)) for i in range(4)]
         await asyncio.gather(*tasks)
 
         # All should have acquired eventually (since we release after 0.1s)

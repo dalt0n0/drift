@@ -1,9 +1,10 @@
 """Evidence collection: Playwright headless browser screenshots."""
+
 from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
 
@@ -42,7 +43,7 @@ async def capture_screenshot(
         logger.warning("evidence.screenshot_unavailable", reason="playwright not installed")
         return None
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     safe_url = url.replace("://", "_").replace("/", "_").replace(":", "_")[:80]
     if finding_id:
         filename = f"{timestamp}_{safe_url}_finding_{finding_id}.png"
@@ -86,7 +87,9 @@ async def capture_screenshot(
 
         # Store to MinIO
         await _store_screenshot(object_key, screenshot_bytes)
-        logger.info("evidence.screenshot_captured", url=url, path=object_key, size=len(screenshot_bytes))
+        logger.info(
+            "evidence.screenshot_captured", url=url, path=object_key, size=len(screenshot_bytes)
+        )
         return object_key
 
     except Exception as e:

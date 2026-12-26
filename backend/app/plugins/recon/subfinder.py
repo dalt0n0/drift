@@ -1,4 +1,5 @@
 """Subfinder: fast passive subdomain discovery."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -44,10 +45,12 @@ class SubfinderPlugin(BasePlugin):
                 data = json.loads(line)
                 host = data.get("host", "")
                 if host:
-                    subdomains.append({
-                        "subdomain": host,
-                        "source": data.get("source", "subfinder"),
-                    })
+                    subdomains.append(
+                        {
+                            "subdomain": host,
+                            "source": data.get("source", "subfinder"),
+                        }
+                    )
             except json.JSONDecodeError:
                 # Plain text fallback (non-json mode)
                 if line and "." in line:

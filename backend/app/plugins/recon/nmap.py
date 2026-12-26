@@ -1,7 +1,7 @@
 """Nmap: network scanner with service/version detection and NSE scripts."""
+
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 
 from app.plugins.base import BasePlugin
@@ -27,13 +27,15 @@ class NmapPlugin(BasePlugin):
     def build_command(self, inputs: dict) -> list[str]:
         targets = inputs.get("targets", [])
         cmd = [
-            "/usr/lib/nmap/nmap",   # bypass /usr/bin/nmap Kali wrapper (prepends --privileged)
-            "-sT",          # TCP connect scan — no raw socket needed
-            "-sV",          # Service version detection
-            "-oX", "-",     # XML to stdout
-            "--open",       # Only open ports
-            "-T4",          # Aggressive timing
-            "--max-retries", "2",
+            "/usr/lib/nmap/nmap",  # bypass /usr/bin/nmap Kali wrapper (prepends --privileged)
+            "-sT",  # TCP connect scan — no raw socket needed
+            "-sV",  # Service version detection
+            "-oX",
+            "-",  # XML to stdout
+            "--open",  # Only open ports
+            "-T4",  # Aggressive timing
+            "--max-retries",
+            "2",
         ]
 
         # Optional port specification
@@ -61,18 +63,22 @@ class NmapPlugin(BasePlugin):
             # Get addresses
             addresses = []
             for addr in host_elem.findall("address"):
-                addresses.append({
-                    "addr": addr.get("addr", ""),
-                    "addrtype": addr.get("addrtype", ""),
-                })
+                addresses.append(
+                    {
+                        "addr": addr.get("addr", ""),
+                        "addrtype": addr.get("addrtype", ""),
+                    }
+                )
 
             # Get hostnames
             hostnames = []
             for hostname in host_elem.findall(".//hostname"):
-                hostnames.append({
-                    "name": hostname.get("name", ""),
-                    "type": hostname.get("type", ""),
-                })
+                hostnames.append(
+                    {
+                        "name": hostname.get("name", ""),
+                        "type": hostname.get("type", ""),
+                    }
+                )
 
             # Get ports
             ports = []
@@ -98,10 +104,12 @@ class NmapPlugin(BasePlugin):
                 # NSE script results
                 scripts = []
                 for script in port_elem.findall("script"):
-                    scripts.append({
-                        "id": script.get("id", ""),
-                        "output": script.get("output", ""),
-                    })
+                    scripts.append(
+                        {
+                            "id": script.get("id", ""),
+                            "output": script.get("output", ""),
+                        }
+                    )
                 if scripts:
                     port_data["scripts"] = scripts
 
@@ -111,17 +119,21 @@ class NmapPlugin(BasePlugin):
             # OS detection
             os_matches = []
             for osmatch in host_elem.findall(".//osmatch"):
-                os_matches.append({
-                    "name": osmatch.get("name", ""),
-                    "accuracy": osmatch.get("accuracy", ""),
-                })
+                os_matches.append(
+                    {
+                        "name": osmatch.get("name", ""),
+                        "accuracy": osmatch.get("accuracy", ""),
+                    }
+                )
 
-            hosts.append({
-                "addresses": addresses,
-                "hostnames": hostnames,
-                "ports": ports,
-                "os_matches": os_matches[:3],  # Top 3
-            })
+            hosts.append(
+                {
+                    "addresses": addresses,
+                    "hostnames": hostnames,
+                    "ports": ports,
+                    "os_matches": os_matches[:3],  # Top 3
+                }
+            )
 
         return {
             "hosts": hosts,

@@ -1,4 +1,5 @@
 """SBOM router: exposes application and per-engagement SBOMs."""
+
 from __future__ import annotations
 
 import json
@@ -9,7 +10,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
 from app.core.access import get_engagement
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 
 logger = structlog.get_logger(__name__)
@@ -87,7 +88,8 @@ async def get_sbom_summary(
     """Return a summary of the application SBOM (component count, format, version)."""
     require_role(current_user.role, Role.viewer)
 
-    from app.services.sbom import _get_installed_packages, _APP_VERSION
+    from app.services.sbom import _APP_VERSION, _get_installed_packages
+
     packages = _get_installed_packages()
 
     return {

@@ -1,4 +1,5 @@
 """OWASP ZAP: headless web application scanner."""
+
 from __future__ import annotations
 
 import json
@@ -34,16 +35,20 @@ class ZAPPlugin(BasePlugin):
             # Full active scan
             return [
                 "zap-full-scan.py",
-                "-t", target,
-                "-J", report_path,
+                "-t",
+                target,
+                "-J",
+                report_path,
                 "-I",  # ignore rules failures
             ]
         else:
             # Baseline passive scan
             return [
                 "zap-baseline.py",
-                "-t", target,
-                "-J", report_path,
+                "-t",
+                target,
+                "-J",
+                report_path,
                 "-I",
             ]
 
@@ -64,24 +69,26 @@ class ZAPPlugin(BasePlugin):
                         for alert in site.get("alerts", []):
                             risk = alert.get("riskcode", "0")
                             risk_map = {"3": "high", "2": "medium", "1": "low", "0": "info"}
-                            findings.append({
-                                "name": alert.get("name", ""),
-                                "severity": risk_map.get(str(risk), "info"),
-                                "risk_code": risk,
-                                "confidence": alert.get("confidence", ""),
-                                "description": alert.get("desc", ""),
-                                "solution": alert.get("solution", ""),
-                                "reference": alert.get("reference", ""),
-                                "alert_ref": alert.get("alertRef", ""),
-                                "instances": [
-                                    {
-                                        "uri": inst.get("uri", ""),
-                                        "method": inst.get("method", ""),
-                                        "evidence": inst.get("evidence", ""),
-                                    }
-                                    for inst in alert.get("instances", [])
-                                ],
-                            })
+                            findings.append(
+                                {
+                                    "name": alert.get("name", ""),
+                                    "severity": risk_map.get(str(risk), "info"),
+                                    "risk_code": risk,
+                                    "confidence": alert.get("confidence", ""),
+                                    "description": alert.get("desc", ""),
+                                    "solution": alert.get("solution", ""),
+                                    "reference": alert.get("reference", ""),
+                                    "alert_ref": alert.get("alertRef", ""),
+                                    "instances": [
+                                        {
+                                            "uri": inst.get("uri", ""),
+                                            "method": inst.get("method", ""),
+                                            "evidence": inst.get("evidence", ""),
+                                        }
+                                        for inst in alert.get("instances", [])
+                                    ],
+                                }
+                            )
             except (json.JSONDecodeError, KeyError):
                 continue
 

@@ -1,4 +1,5 @@
 """Tests for engagement CRUD endpoints."""
+
 from __future__ import annotations
 
 import io
@@ -6,10 +7,9 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services import storage
-from tests.conftest import _create_user, get_token
+from tests.conftest import get_token
 
 pytestmark = pytest.mark.asyncio
 
@@ -92,12 +92,12 @@ async def test_update_engagement(client: AsyncClient, tester_user):
 async def test_owner_and_lead_can_delete(client: AsyncClient, tester_user, lead_user):
     for username in ("tester_user", "lead_user"):
         tester = {"Authorization": f"Bearer {await get_token(client, 'tester_user')}"}
-        resp = await client.post(
-            "/api/engagements", json={"title": "Delete Test"}, headers=tester
-        )
+        resp = await client.post("/api/engagements", json={"title": "Delete Test"}, headers=tester)
         eng_id = resp.json()["id"]
         headers = {"Authorization": f"Bearer {await get_token(client, username)}"}
-        assert (await client.delete(f"/api/engagements/{eng_id}", headers=headers)).status_code == 204
+        assert (
+            await client.delete(f"/api/engagements/{eng_id}", headers=headers)
+        ).status_code == 204
         assert (await client.get(f"/api/engagements/{eng_id}", headers=headers)).status_code == 404
 
 
@@ -106,7 +106,8 @@ async def test_dates_must_be_in_order(client: AsyncClient, tester_user):
     late, early = "2026-05-02", "2026-05-01T00:00:00Z"
     resp = await client.post(
         "/api/engagements",
-        json={"title": "t", "start_date": late, "end_date": early}, headers=headers,
+        json={"title": "t", "start_date": late, "end_date": early},
+        headers=headers,
     )
     assert resp.status_code == 422
     resp = await client.post(
@@ -198,8 +199,10 @@ async def test_authorization_upload_problems(client: AsyncClient, tester_user, m
 
     async def upload(content):
         return await client.post(
-            f"{url}/authorization", files={"file": ("letter.pdf", content)},
-            data={"signatory": "Jo Client"}, headers=headers,
+            f"{url}/authorization",
+            files={"file": ("letter.pdf", content)},
+            data={"signatory": "Jo Client"},
+            headers=headers,
         )
 
     assert (await upload(b"<html>not a letter</html>")).status_code == 415

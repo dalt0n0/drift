@@ -1,4 +1,5 @@
 """theHarvester: email, name, subdomain, IP, and URL harvesting."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -24,16 +25,21 @@ class TheHarvesterPlugin(BasePlugin):
     def build_command(self, inputs: dict) -> list[str]:
         targets = inputs.get("targets", [])
         target = targets[0] if targets else ""
-        sources = inputs.get("sources", "anubis,baidu,bing,certspotter,crtsh,dnsdumpster,hackertarget,otx,rapiddns,threatminer,urlscan,virustotal")
+        sources = inputs.get(
+            "sources",
+            "anubis,baidu,bing,certspotter,crtsh,dnsdumpster,hackertarget,otx,rapiddns,threatminer,urlscan,virustotal",
+        )
         return [
             "theHarvester",
-            "-d", target,
-            "-b", sources,
-            "-f", "/dev/stdout",
+            "-d",
+            target,
+            "-b",
+            sources,
+            "-f",
+            "/dev/stdout",
         ]
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
-        import json
         import re
 
         emails = []
@@ -58,11 +64,13 @@ class TheHarvesterPlugin(BasePlugin):
             if ":" in line and not line.startswith("["):
                 parts = line.split(":")
                 if len(parts) == 2:
-                    hosts.append({
-                        "ip": parts[0].strip(),
-                        "hostname": parts[1].strip(),
-                        "source": "theharvester",
-                    })
+                    hosts.append(
+                        {
+                            "ip": parts[0].strip(),
+                            "hostname": parts[1].strip(),
+                            "source": "theharvester",
+                        }
+                    )
                 continue
 
             # Subdomain pattern

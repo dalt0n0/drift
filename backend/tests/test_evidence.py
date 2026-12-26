@@ -1,11 +1,12 @@
 """Tests for Phase 4 evidence collection (screenshot utility)."""
+
 from __future__ import annotations
 
 import asyncio
 import sys
 import types
 import uuid
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -24,18 +25,26 @@ def _ensure_stubs() -> None:
 
     sl = sys.modules["structlog"]
     if not hasattr(sl, "get_logger"):
+
         class _Logger:
-            def debug(self, *a, **kw): pass
-            def info(self, *a, **kw): pass
-            def warning(self, *a, **kw): pass
-            def error(self, *a, **kw): pass
+            def debug(self, *a, **kw):
+                pass
+
+            def info(self, *a, **kw):
+                pass
+
+            def warning(self, *a, **kw):
+                pass
+
+            def error(self, *a, **kw):
+                pass
+
         sl.get_logger = lambda *a, **kw: _Logger()
 
 
 _ensure_stubs()
 
 from app.plugins.evidence.screenshot import capture_screenshot, capture_screenshots_batch
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -82,6 +91,7 @@ def fake_playwright(monkeypatch):
 # ---------------------------------------------------------------------------
 # capture_screenshot
 # ---------------------------------------------------------------------------
+
 
 class TestCaptureScreenshot:
     def test_returns_none_when_playwright_missing(self):
@@ -177,6 +187,7 @@ class TestCaptureScreenshot:
 # ---------------------------------------------------------------------------
 # capture_screenshots_batch
 # ---------------------------------------------------------------------------
+
 
 class TestCaptureScreenshotsBatch:
     def test_batch_returns_dict_of_results(self):

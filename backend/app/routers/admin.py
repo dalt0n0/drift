@@ -1,16 +1,17 @@
 """Admin router: admin-only user management and system operations."""
+
 from __future__ import annotations
 
 import math
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 
 from app.core import audit as audit_svc
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.core.security import hash_password
 from app.models.session import RefreshToken
@@ -124,10 +125,10 @@ async def admin_update_user(
         user.is_active = body.is_active
     if body.password is not None:
         user.hashed_password = hash_password(body.password)
-        user.password_changed_at = datetime.now(timezone.utc)
+        user.password_changed_at = datetime.now(UTC)
         user.must_change_password = True
 
-    user.updated_at = datetime.now(timezone.utc)
+    user.updated_at = datetime.now(UTC)
     db.add(user)
 
     after_state = {
@@ -190,18 +191,18 @@ async def admin_delete_user(
         )
 
     user.is_active = False
-    user.updated_at = datetime.now(timezone.utc)
+    user.updated_at = datetime.now(UTC)
     db.add(user)
 
     # Revoke all sessions
     result = await db.execute(
         select(RefreshToken).where(
             RefreshToken.user_id == user_id,
-            RefreshToken.is_revoked == False,  # noqa: E712
+            RefreshToken.is_revoked.is_(False),
         )
     )
     tokens = result.scalars().all()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for token in tokens:
         token.is_revoked = True
         token.revoked_at = now

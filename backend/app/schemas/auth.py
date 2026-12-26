@@ -64,4 +64,5 @@ class APIKeyResponse(BaseModel):
 
 class APIKeyCreatedResponse(APIKeyResponse):
     """Returned once on creation; raw_key not stored."""
+
     raw_key: str

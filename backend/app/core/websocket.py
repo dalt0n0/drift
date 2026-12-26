@@ -1,4 +1,5 @@
 """WebSocket handler with JWT auth and Redis pub/sub streaming."""
+
 from __future__ import annotations
 
 import asyncio
@@ -72,9 +73,7 @@ async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> Non
         settings = get_settings()
         import redis.asyncio as aioredis
 
-        redis_conn = aioredis.from_url(
-            settings.REDIS_URL, decode_responses=True
-        )
+        redis_conn = aioredis.from_url(settings.REDIS_URL, decode_responses=True)
         pubsub = redis_conn.pubsub()
         await pubsub.subscribe(channel)
 
@@ -106,10 +105,12 @@ async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> Non
                         msg = {"type": "text", "data": data}
 
                     if msg.get("type") == "ping":
-                        await websocket.send_json({
-                            "type": "pong",
-                            "engagement_id": engagement_id,
-                        })
+                        await websocket.send_json(
+                            {
+                                "type": "pong",
+                                "engagement_id": engagement_id,
+                            }
+                        )
             except WebSocketDisconnect:
                 pass
 
@@ -135,11 +136,13 @@ async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> Non
         try:
             while True:
                 data = await websocket.receive_text()
-                await websocket.send_json({
-                    "type": "echo",
-                    "engagement_id": engagement_id,
-                    "data": data,
-                })
+                await websocket.send_json(
+                    {
+                        "type": "echo",
+                        "engagement_id": engagement_id,
+                        "data": data,
+                    }
+                )
         except WebSocketDisconnect:
             pass
     except Exception as e:
@@ -148,11 +151,13 @@ async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> Non
         try:
             while True:
                 data = await websocket.receive_text()
-                await websocket.send_json({
-                    "type": "echo",
-                    "engagement_id": engagement_id,
-                    "data": data,
-                })
+                await websocket.send_json(
+                    {
+                        "type": "echo",
+                        "engagement_id": engagement_id,
+                        "data": data,
+                    }
+                )
         except WebSocketDisconnect:
             pass
     finally:
@@ -175,17 +180,16 @@ async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> Non
         )
 
 
-async def publish_to_engagement(
-    engagement_id: str | uuid.UUID, event: dict
-) -> None:
+async def publish_to_engagement(engagement_id: str | uuid.UUID, event: dict) -> None:
     """Publish an event to an engagement's WebSocket channel via Redis.
 
     Used by the orchestrator/plugins to push events to connected clients.
     """
     channel = f"engagement:{engagement_id}:stream"
     try:
-        from app.config import get_settings
         import redis.asyncio as aioredis
+
+        from app.config import get_settings
 
         settings = get_settings()
         r = aioredis.from_url(settings.REDIS_URL, decode_responses=True)

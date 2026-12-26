@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.core import audit as audit_svc
 from app.core.access import get_engagement
 from app.core.access import get_run as load_run
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.limits import RUN_LIMIT, limiter
 from app.core.permissions import Role, require_role
 from app.models.run import EngagementRun
@@ -94,6 +94,7 @@ async def create_run(
 
     # Fire background executor — runs plugins asynchronously after response is returned
     from app.services.run_executor import execute_run
+
     background_tasks.add_task(execute_run, run.id)
 
     return run
@@ -212,6 +213,7 @@ async def retry_run(
     )
 
     from app.services.run_executor import execute_run
+
     background_tasks.add_task(execute_run, run.id)
 
     return run
@@ -296,8 +298,12 @@ async def delete_run(
     if run.status in ("pending", "running"):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"type": "about:blank", "title": "Conflict", "status": 409,
-                    "detail": "Cannot delete an active run. Cancel it first."},
+            detail={
+                "type": "about:blank",
+                "title": "Conflict",
+                "status": 409,
+                "detail": "Cannot delete an active run. Cancel it first.",
+            },
         )
 
     await audit_svc.log(

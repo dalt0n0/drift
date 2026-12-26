@@ -1,4 +1,5 @@
 """feroxbuster: recursive content discovery tool."""
+
 from __future__ import annotations
 
 import json
@@ -34,9 +35,12 @@ class FeroxbusterPlugin(BasePlugin):
 
         cmd = [
             "feroxbuster",
-            "--url", target,
-            "--wordlist", wordlist,
-            "--depth", str(depth),
+            "--url",
+            target,
+            "--wordlist",
+            wordlist,
+            "--depth",
+            str(depth),
             "--json",
             "--quiet",
             "--no-state",
@@ -59,15 +63,17 @@ class FeroxbusterPlugin(BasePlugin):
                 data = json.loads(line)
                 # feroxbuster JSONL: type "response" has the actual results
                 if data.get("type") == "response":
-                    findings.append({
-                        "url": data.get("url", ""),
-                        "status": data.get("status", 0),
-                        "content_length": data.get("content_length", 0),
-                        "word_count": data.get("word_count", 0),
-                        "line_count": data.get("line_count", 0),
-                        "method": data.get("method", "GET"),
-                        "extension": data.get("extension", ""),
-                    })
+                    findings.append(
+                        {
+                            "url": data.get("url", ""),
+                            "status": data.get("status", 0),
+                            "content_length": data.get("content_length", 0),
+                            "word_count": data.get("word_count", 0),
+                            "line_count": data.get("line_count", 0),
+                            "method": data.get("method", "GET"),
+                            "extension": data.get("extension", ""),
+                        }
+                    )
             except (json.JSONDecodeError, KeyError):
                 continue
 
