@@ -1,22 +1,48 @@
-"""ScopeGuard: validates targets against engagement scope before tool execution."""
+"""ScopeGuard: the last check before a tool touches a target.
+
+``BasePlugin.run`` is wrapped by ``scope_guard``. It refuses to run without a
+``ScopePolicy``, so a caller that forgets to supply one runs nothing.
+"""
 from __future__ import annotations
 
+import asyncio
 import functools
-import ipaddress
 import re
+import socket
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.scope import ScopeItem, ScopeType, ScopeValidator, ScopeValidationError
+from app.core.targets import (
+    Target,
+    TargetError,
+    check_hard_blocks,
+    check_network,
+    parse_scope_item,
+    parse_target,
+    scope_covers,
+    scope_overlaps,
+)
+from app.models.engagement import Engagement
+from app.models.scope import ScopeItem, ScopeValidator
+from app.plugins.params import target_kind
 
 logger = structlog.get_logger(__name__)
 
+_DNS_TIMEOUT_SECONDS = 10
+_NOT_FOUND_ERRORS = {
+    getattr(socket, name)
+    for name in ("EAI_NONAME", "EAI_NODATA")
+    if hasattr(socket, name)
+}
+_USERNAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+
 
 class ScopeViolationError(Exception):
-    """Raised when a target is not within the engagement scope."""
+    """Raised when a target must not be tested."""
 
     def __init__(self, target: str, reason: str):
         self.target = target
@@ -24,198 +50,158 @@ class ScopeViolationError(Exception):
         super().__init__(f"Scope violation for '{target}': {reason}")
 
 
-async def get_engagement_scope(
-    db: AsyncSession, engagement_id: Any
-) -> tuple[list[ScopeItem], list[ScopeItem]]:
-    """Fetch included and excluded scope items for an engagement.
-
-    Returns:
-        Tuple of (included_items, excluded_items).
-    """
-    result = await db.execute(
-        select(ScopeItem).where(ScopeItem.engagement_id == engagement_id)
-    )
-    items = result.scalars().all()
-    included = [i for i in items if not i.is_excluded]
-    excluded = [i for i in items if i.is_excluded]
-    return included, excluded
-
-
-def _ip_in_scope_item(ip_str: str, item: ScopeItem) -> bool:
-    """Check if an IP address falls within a scope item."""
+async def resolve_host(host: str) -> list[str]:
+    """Resolve a hostname. Returns [] if the name does not exist."""
+    loop = asyncio.get_running_loop()
     try:
-        addr = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return False
-
-    if item.type in (ScopeType.ip.value, ScopeType.cidr.value):
-        try:
-            network = ipaddress.ip_network(item.value, strict=False)
-            return addr in network
-        except ValueError:
-            return False
-    return False
+        infos = await asyncio.wait_for(
+            loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), _DNS_TIMEOUT_SECONDS
+        )
+    except socket.gaierror as e:
+        if e.errno in _NOT_FOUND_ERRORS:
+            return []
+        raise
+    return sorted({info[4][0] for info in infos})
 
 
-def _domain_in_scope_item(domain: str, item: ScopeItem) -> bool:
-    """Check if a domain matches a scope item."""
-    domain = domain.lower().strip().rstrip(".")
+@dataclass(frozen=True)
+class ScopePolicy:
+    """What one engagement is allowed to test."""
 
-    if item.type == ScopeType.domain.value:
-        scope_domain = item.value.lower().strip().rstrip(".")
-        return domain == scope_domain or domain.endswith(f".{scope_domain}")
+    included: list[Target] = field(default_factory=list)
+    excluded: list[Target] = field(default_factory=list)
+    allow_private: bool = False
+    # Exclusions that cannot be parsed cannot be honoured, so nothing may run.
+    unreadable_exclusions: list[str] = field(default_factory=list)
 
-    if item.type == ScopeType.wildcard.value:
-        pattern = item.value.lower().strip()
-        if pattern.startswith("*."):
-            base = pattern[2:].rstrip(".")
-            return domain == base or domain.endswith(f".{base}")
-
-    if item.type == ScopeType.url.value:
-        match = re.match(r"https?://([^/:]+)", item.value)
-        if match:
-            scope_domain = match.group(1).lower().rstrip(".")
-            return domain == scope_domain
-
-    return False
-
-
-def _target_in_scope(target: str, included: list[ScopeItem], excluded: list[ScopeItem]) -> bool:
-    """Check if a target (IP or domain) is within scope.
-
-    A target must match at least one included item AND not match any excluded item.
-    """
-    # First check exclusions
-    for exc in excluded:
-        try:
-            ipaddress.ip_address(target)
-            if _ip_in_scope_item(target, exc):
-                return False
-        except ValueError:
-            if _domain_in_scope_item(target, exc):
-                return False
-
-    # Then check inclusions
-    for inc in included:
-        try:
-            ipaddress.ip_address(target)
-            if _ip_in_scope_item(target, inc):
-                return True
-        except ValueError:
-            if _domain_in_scope_item(target, inc):
-                return True
-
-    return False
-
-
-def validate_targets(
-    targets: list[str],
-    included: list[ScopeItem],
-    excluded: list[ScopeItem],
-) -> tuple[list[str], list[str]]:
-    """Validate a list of targets against the engagement scope.
-
-    Returns:
-        Tuple of (valid_targets, rejected_targets).
-    """
-    valid = []
-    rejected = []
-    for target in targets:
-        # Always run hard-block check first (regardless of scope)
-        try:
-            # Determine target type
+    @classmethod
+    def from_items(cls, items: list[ScopeItem], allow_private: bool = False) -> ScopePolicy:
+        included, excluded, unreadable = [], [], []
+        for item in items:
             try:
-                ipaddress.ip_address(target)
-                ScopeValidator.validate("ip", target)
-            except ValueError:
-                ScopeValidator.validate("domain", target)
-        except ScopeValidationError:
-            rejected.append(target)
-            logger.warning("scope_guard.hard_blocked", target=target)
-            continue
+                target = parse_scope_item(item.value)
+            except TargetError:
+                if item.is_excluded:
+                    unreadable.append(item.value)
+                else:
+                    logger.warning("scope_guard.unreadable_scope_item", value=item.value)
+                continue
+            (excluded if item.is_excluded else included).append(target)
+        return cls(included, excluded, allow_private, unreadable)
 
-        if _target_in_scope(target, included, excluded):
-            valid.append(target)
-        else:
-            rejected.append(target)
-            logger.warning("scope_guard.out_of_scope", target=target)
+    @classmethod
+    async def load(cls, db: AsyncSession, engagement: Engagement) -> ScopePolicy:
+        result = await db.execute(
+            select(ScopeItem)
+            .where(ScopeItem.engagement_id == engagement.id)
+            .execution_options(populate_existing=True)
+        )
+        return cls.from_items(
+            list(result.scalars().all()),
+            allow_private=(
+                engagement.allow_private_targets and ScopeValidator.private_ranges_enabled()
+            ),
+        )
 
-    return valid, rejected
+    def check(self, raw: str) -> Target:
+        """Check a target against hard blocks and scope, without using DNS."""
+        try:
+            target = parse_target(raw)
+            check_hard_blocks(target, self.allow_private)
+        except TargetError as e:
+            raise ScopeViolationError(str(raw), str(e)) from None
+
+        if self.unreadable_exclusions:
+            raise ScopeViolationError(
+                raw,
+                "the engagement has exclusions that cannot be read: "
+                + ", ".join(self.unreadable_exclusions),
+            )
+        for item in self.excluded:
+            if scope_overlaps(item, target):
+                raise ScopeViolationError(raw, f"it overlaps the exclusion {item.value}")
+        if not any(scope_covers(item, target) for item in self.included):
+            raise ScopeViolationError(raw, "it is not in the engagement scope")
+        return target
+
+    async def authorize(self, raw: str) -> str:
+        """Fully check a target and return the exact value to give the tool."""
+        target = self.check(raw)
+        if target.network is None:
+            await self._check_resolved_addresses(raw, target)
+        if target.kind == "wildcard":
+            return target.host  # tools take the base domain, not "*.example.com"
+        return target.value
+
+    async def _check_resolved_addresses(self, raw: str, target: Target) -> None:
+        try:
+            addresses = await resolve_host(target.host)
+        except (OSError, asyncio.TimeoutError, UnicodeError) as e:
+            raise ScopeViolationError(
+                raw, f"{target.host} could not be resolved, so its address was not checked"
+            ) from e
+
+        for address in addresses:
+            resolved = parse_target(address)
+            try:
+                check_network(resolved.network, self.allow_private)
+            except TargetError as e:
+                raise ScopeViolationError(raw, f"{target.host} resolves to {address}: {e}") from None
+            for item in self.excluded:
+                if item.kind in ("ip", "cidr") and scope_overlaps(item, resolved):
+                    raise ScopeViolationError(
+                        raw, f"{target.host} resolves to the excluded address {address}"
+                    )
 
 
-async def check_targets(
-    db: AsyncSession,
-    engagement_id: Any,
-    targets: list[str],
-) -> tuple[list[str], list[str]]:
-    """Full scope check: fetch scope from DB then validate targets.
-
-    Returns:
-        Tuple of (valid_targets, rejected_targets).
-    """
-    included, excluded = await get_engagement_scope(db, engagement_id)
-    return validate_targets(targets, included, excluded)
+def check_username(raw: str) -> str:
+    """Validate a username for account-search tools, which contact no target host."""
+    if not isinstance(raw, str) or not _USERNAME_RE.fullmatch(raw.strip()):
+        raise ScopeViolationError(str(raw), "it is not a valid username")
+    return raw.strip()
 
 
 def scope_guard(func):
-    """Decorator for plugin run methods that enforces scope validation.
-
-    The decorated function must accept `inputs` dict with a `targets` key,
-    and `engagement_id` + `db` params (or in inputs).
-
-    Rejected targets are removed from the inputs before the function runs.
-    """
+    """Decorator for ``BasePlugin.run``: drops targets the policy does not allow."""
 
     @functools.wraps(func)
-    async def wrapper(self, inputs: dict, run_id: Any, publish: Any = None, **kwargs):
-        engagement_id = inputs.get("engagement_id")
-        db = kwargs.get("db")
-        targets = inputs.get("targets", [])
+    async def wrapper(
+        self,
+        inputs: dict,
+        run_id: Any,
+        publish: Any = None,
+        *,
+        scope: ScopePolicy | None = None,
+    ):
+        name = self.manifest.name
 
-        if not targets:
-            return await func(self, inputs, run_id, publish, **kwargs)
-
-        if db and engagement_id:
-            valid, rejected = await check_targets(db, engagement_id, targets)
-            if rejected:
-                logger.warning(
-                    "scope_guard.targets_rejected",
-                    plugin=getattr(self, "manifest", {}).name
-                    if hasattr(self, "manifest")
-                    else "unknown",
-                    rejected=rejected,
-                    valid_count=len(valid),
-                )
-                if publish:
-                    await publish({
-                        "type": "output",
-                        "line": f"[ScopeGuard] Rejected {len(rejected)} out-of-scope targets",
-                    })
-            inputs = {**inputs, "targets": valid}
-        else:
-            # Without DB context, at least run hard-block checks
-            validated = []
-            for t in targets:
-                try:
-                    try:
-                        ipaddress.ip_address(t)
-                        ScopeValidator.validate("ip", t)
-                    except ValueError:
-                        ScopeValidator.validate("domain", t)
-                    validated.append(t)
-                except ScopeValidationError:
-                    logger.warning("scope_guard.hard_blocked", target=t)
-            inputs = {**inputs, "targets": validated}
-
-        if not inputs.get("targets"):
-            logger.warning("scope_guard.no_valid_targets")
+        async def refuse(reason: str, message: str) -> dict:
+            logger.warning("scope_guard.refused", plugin=name, reason=reason)
             if publish:
-                await publish({
-                    "type": "error",
-                    "message": "No valid targets after scope validation",
-                })
-            return {"status": "skipped", "reason": "no_valid_targets"}
+                await publish({"type": "error", "tool": name, "message": message})
+            return {"tool": name, "status": "skipped", "reason": reason}
 
-        return await func(self, inputs, run_id, publish, **kwargs)
+        if scope is None:
+            return await refuse("no_scope_policy", "Refused: no scope policy was supplied")
+
+        kind = target_kind(name)
+        if kind == "none":
+            return await func(self, {**inputs, "targets": []}, run_id, publish)
+
+        allowed: list[str] = []
+        for raw in inputs.get("targets", []):
+            try:
+                if kind == "username":
+                    allowed.append(check_username(raw))
+                else:
+                    allowed.append(await scope.authorize(raw))
+            except ScopeViolationError as e:
+                logger.warning("scope_guard.rejected", plugin=name, target=raw, reason=e.reason)
+                if publish:
+                    await publish({"type": "output", "line": f"[ScopeGuard] Blocked {raw}: {e.reason}"})
+
+        if not allowed:
+            return await refuse("no_valid_targets", "No valid targets after scope validation")
+        return await func(self, {**inputs, "targets": allowed}, run_id, publish)
 
     return wrapper

@@ -69,6 +69,7 @@ class ToolRunner:
         env: dict[str, str] | None = None,
         cwd: str | None = None,
         stream_stdout: bool = True,
+        stdin: str | None = None,
     ) -> ToolResult:
         """Execute a command as an async subprocess.
 
@@ -77,6 +78,7 @@ class ToolRunner:
             env: Optional environment variables to merge.
             cwd: Working directory.
             stream_stdout: If True, stream stdout lines via publish callback.
+            stdin: Text to send on standard input. Without it, stdin is empty.
 
         Returns:
             ToolResult with exit code, captured output, timing info.
@@ -100,6 +102,7 @@ class ToolRunner:
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
@@ -126,6 +129,17 @@ class ToolRunner:
                 if stream_stdout and stream_name == "stdout":
                     await self._emit({"type": "output", "tool": tool_name, "line": line})
 
+        async def _write_stdin() -> None:
+            if stdin is None:
+                return
+            try:
+                proc.stdin.write(stdin.encode("utf-8"))
+                await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the tool exited without reading its input
+            finally:
+                proc.stdin.close()
+
         try:
             stdout_task = asyncio.create_task(
                 _read_stream(proc.stdout, stdout_lines, "stdout")
@@ -135,7 +149,7 @@ class ToolRunner:
             )
 
             await asyncio.wait_for(
-                asyncio.gather(stdout_task, stderr_task, proc.wait()),
+                asyncio.gather(_write_stdin(), stdout_task, stderr_task, proc.wait()),
                 timeout=self.timeout,
             )
         except asyncio.TimeoutError:

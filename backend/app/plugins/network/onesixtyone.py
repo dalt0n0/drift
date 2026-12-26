@@ -33,19 +33,13 @@ class OnesixtyonePlugin(BasePlugin):
 
     def build_command(self, inputs: dict) -> list[str]:
         targets = inputs.get("targets", [])
-        communities = inputs.get("communities", _DEFAULT_COMMUNITIES)
-
-        # Write communities to temp file (onesixtyone reads from file)
-        comm_file = inputs.get("_comm_file", "/tmp/onesixtyone_communities.txt")
-        try:
-            with open(comm_file, "w") as f:
-                f.write("\n".join(communities))
-        except OSError:
-            comm_file = "/dev/stdin"
-
-        cmd = ["onesixtyone", "-c", comm_file, "-w", "100"]
+        # Community strings are sent on stdin; see build_stdin.
+        cmd = ["onesixtyone", "-c", "/dev/stdin", "-w", "100"]
         cmd.extend(targets)
         return cmd
+
+    def build_stdin(self, inputs: dict) -> str:
+        return "\n".join(inputs.get("communities", _DEFAULT_COMMUNITIES)) + "\n"
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []

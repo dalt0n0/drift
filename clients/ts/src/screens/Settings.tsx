@@ -4,9 +4,18 @@ import { useNavigate } from 'react-router-dom'
 import { Ic } from '../components/Icon'
 import { Button, Card, EmptyState, FieldRow, IconButton, Input, Modal, Select, SectionHeader, Spinner, Tag } from '../components/primitives'
 import { getMe, getSbomSummary, getUsers, createUser, updateUser, deleteUser } from '../api'
+import { errorMessage } from '../api/errors'
 import type { Role, User } from '../types'
 
-const ELEVATED_ROLES: Role[] = ['lead', 'operator', 'admin']
+const ASSIGNABLE_ROLES: { value: Role; label: string }[] = [
+  { value: 'client_readonly', label: 'Client (read-only)' },
+  { value: 'viewer', label: 'Viewer' },
+  { value: 'tester', label: 'Tester' },
+  { value: 'lead', label: 'Lead' },
+  { value: 'admin', label: 'Admin' },
+]
+
+const ELEVATED_ROLES: Role[] = ['lead', 'admin']
 
 function NewUserModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const qc = useQueryClient()
@@ -38,8 +47,7 @@ function NewUserModal({ open, onClose }: { open: boolean; onClose: () => void })
       onClose()
     },
     onError: (err: any) => {
-      const detail = err?.response?.data?.detail
-      setError(typeof detail === 'string' ? detail : JSON.stringify(detail) || 'Failed to create user')
+      setError(errorMessage(err, 'Failed to create user'))
     },
   })
 
@@ -61,15 +69,15 @@ function NewUserModal({ open, onClose }: { open: boolean; onClose: () => void })
           <Input value={email} onChange={setEmail} placeholder="jdoe@example.com" type="email" />
         </FieldRow>
         <FieldRow label="Password *">
-          <Input value={password} onChange={setPassword} placeholder="Temporary password" type="password" />
+          <Input value={password} onChange={setPassword} placeholder="At least 12 characters" type="password" />
         </FieldRow>
         <FieldRow label="Full name">
           <Input value={fullName} onChange={setFullName} placeholder="Jane Doe" />
         </FieldRow>
         <FieldRow label="Role">
           <Select value={role} onChange={setRole}>
-            {['viewer', 'tester', 'lead', 'operator', 'admin'].map(r => (
-              <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>
+            {ASSIGNABLE_ROLES.map(r => (
+              <option key={r.value} value={r.value}>{r.label}</option>
             ))}
           </Select>
         </FieldRow>
@@ -123,8 +131,7 @@ function EditUserModal({ user: target, onClose, isAdmin }: { user: User; onClose
       onClose()
     },
     onError: (err: any) => {
-      const detail = err?.response?.data?.detail
-      setError(typeof detail === 'string' ? detail : 'Failed to update user')
+      setError(errorMessage(err, 'Failed to update user'))
     },
   })
 
@@ -141,8 +148,8 @@ function EditUserModal({ user: target, onClose, isAdmin }: { user: User; onClose
           <>
             <FieldRow label="Role">
               <Select value={role} onChange={setRole}>
-                {['viewer', 'tester', 'lead', 'operator', 'admin'].map(r => (
-                  <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>
+                {ASSIGNABLE_ROLES.map(r => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
                 ))}
               </Select>
             </FieldRow>

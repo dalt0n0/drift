@@ -125,6 +125,7 @@ async def admin_update_user(
     if body.password is not None:
         user.hashed_password = hash_password(body.password)
         user.password_changed_at = datetime.now(timezone.utc)
+        user.must_change_password = True
 
     user.updated_at = datetime.now(timezone.utc)
     db.add(user)

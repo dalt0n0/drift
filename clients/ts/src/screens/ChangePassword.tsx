@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Ic } from '../components/Icon'
 import { Button, Input } from '../components/primitives'
 import { changePassword } from '../api'
+import { errorMessage } from '../api/errors'
 
 export default function ChangePassword() {
   const navigate = useNavigate()
@@ -20,8 +21,8 @@ export default function ChangePassword() {
     try {
       await changePassword(current, next)
       navigate('/', { replace: true })
-    } catch (e: any) {
-      setError(e?.response?.data?.detail?.detail || 'Failed to change password.')
+    } catch (e) {
+      setError(errorMessage(e, 'Failed to change password.'))
     } finally {
       setLoading(false)
     }

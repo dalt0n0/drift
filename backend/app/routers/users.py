@@ -7,8 +7,9 @@ from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.core import audit as audit_svc
-from app.core.deps import CurrentUser, DB
+from app.core.deps import CurrentUser, DB, SignedInUser
 from app.core.permissions import Role, require_role
+from app.core.security import hash_password
 from app.models.user import User
 from app.schemas.user import UserResponse, UserUpdateRequest, AdminUserUpdateRequest, UserCreateRequest
 
@@ -24,7 +25,7 @@ async def list_users(current_user: CurrentUser, db: DB):
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_me(current_user: CurrentUser):
+async def get_me(current_user: SignedInUser):
     return current_user
 
 
@@ -38,12 +39,8 @@ async def create_user(
     """Admin-only: create a local user account."""
     require_role(current_user.role, Role.admin)
 
-    from argon2 import PasswordHasher
-    from sqlalchemy import select as _select
-    from app.models.user import User
-
     # Check for existing username/email
-    existing = await db.execute(_select(User).where(
+    existing = await db.execute(select(User).where(
         (User.username == body.username) | (User.email == body.email)
     ))
     if existing.scalar_one_or_none():
@@ -52,14 +49,13 @@ async def create_user(
             detail={"type": "about:blank", "title": "Conflict", "status": 409, "detail": "Username or email already exists."}
         )
 
-    ph = PasswordHasher()
     new_user = User(
         username=body.username,
         email=body.email,
         full_name=body.full_name or body.username,
         role=body.role or "viewer",
         is_active=True,
-        hashed_password=ph.hash(body.password),
+        hashed_password=hash_password(body.password),
         must_change_password=body.must_change_password if body.must_change_password is not None else True,
     )
     db.add(new_user)
@@ -115,8 +111,7 @@ async def update_user(
         user.is_active = body.is_active
     if body.password is not None:
         require_role(current_user.role, Role.admin)
-        from argon2 import PasswordHasher
-        user.hashed_password = PasswordHasher().hash(body.password)
+        user.hashed_password = hash_password(body.password)
         user.must_change_password = True
 
     after = {"full_name": user.full_name, "email": user.email, "role": user.role, "is_active": user.is_active}

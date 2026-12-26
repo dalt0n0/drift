@@ -21,7 +21,7 @@ export const statusMeta: Record<string, { label: string; color: string }> = {
 
 // ── Avatar ────────────────────────────────────────────────────────────
 const avatarColors: Record<string, string> = {
-  admin: '#ffaa00', operator: '#4ea8ff', viewer: '#34d399',
+  admin: '#ffaa00', lead: '#4ea8ff', viewer: '#34d399',
 }
 function colorForInitials(id: string) {
   const palette = ['#ffaa00','#4ea8ff','#34d399','#c084fc','#f472b6','#ff8847']

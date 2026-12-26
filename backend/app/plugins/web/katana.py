@@ -32,13 +32,12 @@ class KatanaPlugin(BasePlugin):
             "-json",
             "-silent",
             "-depth", str(depth),
+            "-field-scope", "fqdn",  # stay on the target host, not the whole domain
             "-js-crawl",
             "-automatic-form-fill",
         ]
         for target in targets:
             cmd.extend(["-u", target])
-        if inputs.get("scope"):
-            cmd.extend(["-cs", inputs["scope"]])
         if inputs.get("rate_limit"):
             cmd.extend(["-rate-limit", str(inputs["rate_limit"])])
         return cmd

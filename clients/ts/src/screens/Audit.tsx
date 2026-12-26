@@ -112,12 +112,8 @@ export default function Audit({ engagement }: Props) {
         <div>
           <div style={{ fontSize: 18, fontWeight: 600, letterSpacing: '-0.02em' }}>Audit log</div>
           <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2, fontFamily: 'var(--mono)' }}>
-            {filtered.length} events · tamper-evident append-only
+            {filtered.length} events
           </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <div style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--ok)' }} />
-          <span style={{ fontSize: 11.5, color: 'var(--text-3)' }}>Live</span>
         </div>
       </div>
 

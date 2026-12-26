@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Ic } from '../components/Icon'
 import { Button, Card, EmptyState, FieldRow, IconButton, Input, Modal, Select, Spinner, Tag } from '../components/primitives'
-import { getScope, addScopeItem, deleteScopeItem, createRun } from '../api'
+import { getMe, getScope, addScopeItem, deleteScopeItem, createRun, updateEngagement } from '../api'
+import { errorMessage } from '../api/errors'
 import type { Engagement, ScopeItem, ScopeType } from '../types'
 
 interface Props { engagement: Engagement | null }
@@ -16,7 +17,7 @@ const PLUGINS = [
   { id: 'gobuster', label: 'Gobuster — dir brute-force' },
   { id: 'ffuf', label: 'ffuf — web fuzzer' },
   { id: 'sslyze', label: 'SSLyze — TLS analysis' },
-  { id: 'enum4linux_ng', label: 'enum4linux-ng — SMB enum' },
+  { id: 'enum4linux-ng', label: 'enum4linux-ng — SMB enum' },
 ]
 
 function ScanTargetModal({ open, onClose, target, engagementId }: {
@@ -37,8 +38,7 @@ function ScanTargetModal({ open, onClose, target, engagementId }: {
       onClose()
     },
     onError: (err: unknown) => {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setError(typeof detail === 'string' ? detail : 'Failed to launch scan.')
+      setError(errorMessage(err, 'Failed to launch scan.'))
     },
   })
 
@@ -96,18 +96,17 @@ function AddScopeModal({ open, onClose, engagementId }: { open: boolean; onClose
   const [type, setType] = useState<ScopeType>('domain')
   const [value, setValue] = useState('')
   const [notes, setNotes] = useState('')
+  const [excluded, setExcluded] = useState(false)
   const [error, setError] = useState('')
 
   const add = useMutation({
-    mutationFn: () => addScopeItem(engagementId, { type, value, notes }),
+    mutationFn: () => addScopeItem(engagementId, { type, value, notes, is_excluded: excluded }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['scope', engagementId] })
-      setValue(''); setNotes(''); setError(''); onClose()
+      setValue(''); setNotes(''); setExcluded(false); setError(''); onClose()
     },
     onError: (err: unknown) => {
-      const resp = (err as { response?: { data?: { detail?: string | { detail?: string } } } })?.response?.data?.detail
-      const msg = typeof resp === 'string' ? resp : (resp as { detail?: string })?.detail || 'Failed to add scope item'
-      setError(msg)
+      setError(errorMessage(err, 'Failed to add scope item'))
     },
   })
 
@@ -133,9 +132,13 @@ function AddScopeModal({ open, onClose, engagementId }: { open: boolean; onClose
         <FieldRow label="Notes">
           <Input value={notes} onChange={setNotes} placeholder="Optional notes…" />
         </FieldRow>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+          <input type="checkbox" checked={excluded} onChange={e => setExcluded(e.target.checked)} />
+          Exclude this target. It will never be scanned.
+        </label>
         {(type === 'ip' || type === 'cidr') && (
           <div style={{ fontSize: 11.5, color: 'var(--text-3)', padding: '6px 10px', background: 'var(--bg-2)', borderRadius: 5 }}>
-            Note: private/internal IP ranges are blocked by default. Set <code style={{ fontFamily: 'var(--mono)' }}>ALLOW_RFC1918=true</code> in your .env to scan internal networks.
+            Private IP ranges are blocked unless this engagement allows private targets.
           </div>
         )}
         {error && (
@@ -146,7 +149,7 @@ function AddScopeModal({ open, onClose, engagementId }: { open: boolean; onClose
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={() => add.mutate()} disabled={!value || add.isPending}>
-            {add.isPending ? 'Adding…' : 'Add to scope'}
+            {add.isPending ? 'Adding…' : excluded ? 'Add exclusion' : 'Add to scope'}
           </Button>
         </div>
       </div>
@@ -201,13 +204,12 @@ function PlaybookView({ engagement, scope }: { engagement: Engagement; scope: Sc
       setCustomError('')
     },
     onError: (err: unknown) => {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setCustomError(typeof detail === 'string' ? detail : 'Failed to launch.')
+      setCustomError(errorMessage(err, 'Failed to launch.'))
       setLaunchingId(null)
     },
   })
 
-  const scopeTargets = scope.map(s => s.value)
+  const scopeTargets = scope.filter(s => !s.is_excluded).map(s => s.value)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -344,6 +346,40 @@ function PlaybookView({ engagement, scope }: { engagement: Engagement; scope: Sc
   )
 }
 
+function PrivateTargetsSetting({ engagement }: { engagement: Engagement }) {
+  const qc = useQueryClient()
+  const [error, setError] = useState('')
+  const { data: user } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
+  const canChange = user?.role === 'lead' || user?.role === 'admin'
+
+  const save = useMutation({
+    mutationFn: (allow: boolean) => updateEngagement(engagement.id, { allow_private_targets: allow }),
+    onSuccess: () => {
+      setError('')
+      qc.invalidateQueries({ queryKey: ['engagements'] })
+    },
+    onError: err => setError(errorMessage(err, 'Failed to update the engagement.')),
+  })
+
+  return (
+    <Card style={{ marginBottom: 14 }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+        <input
+          type="checkbox"
+          checked={engagement.allow_private_targets}
+          disabled={!canChange || save.isPending}
+          onChange={e => save.mutate(e.target.checked)}
+        />
+        Allow private targets (10.x, 172.16–31.x, 192.168.x)
+      </label>
+      <div style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 4, paddingLeft: 23 }}>
+        For authorized internal tests only. A lead or admin can change this.
+      </div>
+      {error && <div style={{ fontSize: 12, color: 'var(--crit)', marginTop: 6, paddingLeft: 23 }}>{error}</div>}
+    </Card>
+  )
+}
+
 export default function Targets({ engagement }: Props) {
   const qc = useQueryClient()
   const [activeTab, setActiveTab] = useState<'scope' | 'playbook'>('scope')
@@ -441,6 +477,8 @@ export default function Targets({ engagement }: Props) {
             </div>
           </Card>
 
+          <PrivateTargetsSetting engagement={engagement} />
+
           {/* Search */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', height: 34, background: 'var(--bg-1)', border: '1px solid var(--line)', borderRadius: 6, marginBottom: 12 }}>
             <Ic name="search" size={13} style={{ color: 'var(--text-3)' }} />
@@ -498,7 +536,7 @@ function ScopeRow({ item, onDelete, onScan }: { item: ScopeItem; onDelete: () =>
       gap: 12, alignItems: 'center', padding: '10px 16px',
       borderBottom: '1px solid var(--line)',
     }} className="hover-row">
-      <Tag tone="neutral">{item.type}</Tag>
+      <Tag tone={item.is_excluded ? 'warn' : 'neutral'}>{item.is_excluded ? 'excluded' : item.type}</Tag>
       <div style={{ fontFamily: 'var(--mono)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {item.value}
       </div>
@@ -508,21 +546,23 @@ function ScopeRow({ item, onDelete, onScan }: { item: ScopeItem; onDelete: () =>
       <div style={{ fontSize: 12, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         {item.notes || '—'}
       </div>
-      <Button variant="secondary" size="sm" icon={<Ic name="play" size={11} />} onClick={onScan}>Scan</Button>
+      {item.is_excluded
+        ? <span />
+        : <Button variant="secondary" size="sm" icon={<Ic name="play" size={11} />} onClick={onScan}>Scan</Button>}
       <IconButton icon={<Ic name="trash" size={13} />} onClick={onDelete} style={{ color: 'var(--crit)' }} />
     </div>
   )
 }
 
 function ScopeCard({ item, onDelete, onScan }: { item: ScopeItem; onDelete: () => void; onScan: () => void }) {
-  const color = typeColors[item.type] || 'var(--text-3)'
+  const color = item.is_excluded ? '#ff4a5e' : typeColors[item.type] || 'var(--text-3)'
   return (
     <Card padding={14} hover>
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 8 }}>
         <span style={{
           padding: '2px 8px', borderRadius: 4, fontSize: 11, fontFamily: 'var(--mono)',
           background: `${color}18`, color, border: `1px solid ${color}44`,
-        }}>{item.type}</span>
+        }}>{item.is_excluded ? `excluded ${item.type}` : item.type}</span>
         <IconButton icon={<Ic name="trash" size={12} />} onClick={onDelete} style={{ color: 'var(--text-4)' }} size={22} />
       </div>
       <div style={{ fontFamily: 'var(--mono)', fontSize: 13.5, fontWeight: 500, marginBottom: 6, overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -533,7 +573,9 @@ function ScopeCard({ item, onDelete, onScan }: { item: ScopeItem; onDelete: () =
         <div style={{ fontSize: 11, color: 'var(--text-4)', fontFamily: 'var(--mono)' }}>
           Added {new Date(item.created_at).toLocaleDateString()}
         </div>
-        <Button variant="secondary" size="sm" icon={<Ic name="play" size={11} />} onClick={onScan}>Scan</Button>
+        {!item.is_excluded && (
+          <Button variant="secondary" size="sm" icon={<Ic name="play" size={11} />} onClick={onScan}>Scan</Button>
+        )}
       </div>
     </Card>
   )

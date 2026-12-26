@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     CELERY_BROKER_URL: str = "redis://:changeme@redis:6379/1"
     CELERY_RESULT_BACKEND: str = "redis://:changeme@redis:6379/2"
 
+    # Reverse proxies allowed to set X-Forwarded-For (comma-separated IPs or CIDRs)
+    TRUSTED_PROXIES: str = ""
+
     # Registration
     OPEN_REGISTRATION: bool = False
 
@@ -69,6 +72,12 @@ class Settings(BaseSettings):
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def placeholder_secrets(self) -> list[str]:
+        """Names of secrets still set to their published example value."""
+        names = ("SECRET_KEY", "JWT_SECRET", "VAULT_MASTER_KEY")
+        return [n for n in names if getattr(self, n).startswith("CHANGE_ME")]
 
     @property
     def is_production(self) -> bool:

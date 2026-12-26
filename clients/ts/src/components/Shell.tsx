@@ -301,12 +301,9 @@ export function Sidebar({ current, onNav, engagement, engagements, onSwitchEngag
 interface TopbarProps {
   breadcrumbs: string[]
   right?: ReactNode
-  railOpen: boolean
-  onToggleRail: () => void
-  notifCount?: number
 }
 
-export function Topbar({ breadcrumbs, right, railOpen, onToggleRail, notifCount = 0 }: TopbarProps) {
+export function Topbar({ breadcrumbs, right }: TopbarProps) {
   return (
     <div style={{
       height: 46, flexShrink: 0,
@@ -326,76 +323,13 @@ export function Topbar({ breadcrumbs, right, railOpen, onToggleRail, notifCount 
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         {right}
-        <div style={{ position: 'relative' }}>
-          <IconButton icon={<Ic name="bell" size={15} />} title="Notifications" onClick={onToggleRail} />
-          {notifCount > 0 && (
-            <div style={{
-              position: 'absolute', top: 4, right: 4, width: 6, height: 6,
-              borderRadius: 999, background: 'var(--crit)',
-              border: '1.5px solid var(--bg)',
-            }} />
-          )}
-        </div>
-        <IconButton
-          icon={<Ic name={railOpen ? 'close' : 'activity'} size={15} />}
-          title="Activity rail"
-          active={railOpen}
-          onClick={onToggleRail}
-        />
       </div>
     </div>
   )
 }
 
-// ── Activity Rail ─────────────────────────────────────────────────────
-export function ActivityRail({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<'notif' | 'act'>('notif')
-
-  return (
-    <aside style={{
-      width: 300, flexShrink: 0,
-      background: 'var(--bg-1)', borderLeft: '1px solid var(--line)',
-      display: 'flex', flexDirection: 'column',
-      height: '100vh', position: 'sticky', top: 0,
-    }}>
-      <div style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid var(--line)' }}>
-        <div style={{ display: 'flex', gap: 2, flex: 1 }}>
-          {(['notif', 'act'] as const).map(t => (
-            <button key={t} onClick={() => setTab(t)} style={{
-              padding: '5px 10px', fontSize: 12, borderRadius: 5,
-              background: tab === t ? 'var(--bg-3)' : 'transparent',
-              color: tab === t ? 'var(--text)' : 'var(--text-2)',
-            }}>
-              {t === 'notif' ? 'Notifications' : 'Activity'}
-            </button>
-          ))}
-        </div>
-        <IconButton icon={<Ic name="close" size={14} />} size={24} onClick={onClose} />
-      </div>
-
-      <div style={{ flex: 1, overflow: 'auto' }}>
-        {tab === 'notif' && (
-          <div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-3)', fontSize: 12.5 }}>
-            No notifications yet.
-          </div>
-        )}
-        {tab === 'act' && (
-          <div style={{ padding: '32px 16px', textAlign: 'center', color: 'var(--text-3)', fontSize: 12.5 }}>
-            Activity from scans and findings will appear here.
-          </div>
-        )}
-      </div>
-
-      <div style={{ padding: '10px 14px', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div style={{ width: 6, height: 6, borderRadius: 999, background: 'var(--ok)' }} />
-        API connected
-      </div>
-    </aside>
-  )
-}
-
 // ── Shell composite ───────────────────────────────────────────────────
-type Screen = 'dashboard' | 'targets' | 'findings' | 'runs' | 'report' | 'vault' | 'audit' | 'settings'
+type Screen = 'dashboard' | 'targets' | 'findings' | 'runs' | 'report' | 'audit' | 'settings'
 
 const BREADCRUMBS: Record<Screen, string[]> = {
   dashboard: ['Drift', 'Dashboard'],
@@ -403,7 +337,6 @@ const BREADCRUMBS: Record<Screen, string[]> = {
   findings: ['Drift', 'Findings'],
   runs: ['Drift', 'Scan runs'],
   report: ['Drift', 'Report'],
-  vault: ['Drift', 'Vault'],
   audit: ['Drift', 'Audit log'],
   settings: ['Drift', 'Settings'],
 }
@@ -419,14 +352,12 @@ interface ShellProps {
   onSelectEngagement: (e: Engagement) => void
   screen: Screen
   onNav: (s: string) => void
-  railOpen: boolean
-  onToggleRail: () => void
   onSignOut: () => void
   children: ReactNode
   findingsCount?: number
 }
 
-export function Shell({ user, engagements, organizations, selectedOrgId, onSelectOrg, selectedEngagement, onSelectEngagement, screen, onNav, railOpen, onToggleRail, onSignOut, children, findingsCount = 0 }: ShellProps) {
+export function Shell({ user, engagements, organizations, selectedOrgId, onSelectOrg, selectedEngagement, onSelectEngagement, screen, onNav, onSignOut, children, findingsCount = 0 }: ShellProps) {
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
       <Sidebar
@@ -446,16 +377,11 @@ export function Shell({ user, engagements, organizations, selectedOrgId, onSelec
         onSignOut={onSignOut}
       />
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
-        <Topbar
-          breadcrumbs={BREADCRUMBS[screen] || ['Drift']}
-          railOpen={railOpen}
-          onToggleRail={onToggleRail}
-        />
+        <Topbar breadcrumbs={BREADCRUMBS[screen] || ['Drift']} />
         <div style={{ flex: 1, overflow: 'auto' }}>
           {children}
         </div>
       </div>
-      {railOpen && <ActivityRail onClose={onToggleRail} />}
     </div>
   )
 }

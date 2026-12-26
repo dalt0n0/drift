@@ -1,4 +1,4 @@
-export type Role = 'admin' | 'operator' | 'lead' | 'tester' | 'viewer'
+export type Role = 'admin' | 'lead' | 'tester' | 'viewer' | 'client_readonly'
 export type EngagementStatus = 'draft' | 'active' | 'completed' | 'archived' | 'paused'
 export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 export type FindingStatus = 'suggested' | 'open' | 'confirmed' | 'false_positive' | 'remediated' | 'accepted_risk'
@@ -29,6 +29,7 @@ export interface Engagement {
   authorization_letter_path?: string
   authorization_hash?: string
   authorization_confirmed?: boolean
+  allow_private_targets: boolean
   created_at: string
   updated_at: string
 }
@@ -48,6 +49,7 @@ export interface ScopeItem {
   engagement_id: string
   type: ScopeType
   value: string
+  is_excluded: boolean
   notes?: string
   created_at: string
 }

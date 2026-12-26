@@ -71,6 +71,9 @@ services:
       # Name of the tools container — all plugin commands are executed inside it
       # via `docker exec -i`. Must match the actual running container name.
       TOOLS_CONTAINER: ${TOOLS_CONTAINER:-deploy-tools-1}
+      # Accept X-Forwarded-For from the ui container's nginx (Docker's address range).
+      # Without this, every user shares one rate limit.
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.16.0.0/12}
     volumes:
       - artifacts:/var/drift/uploads
       - auditlogs:/var/drift/audit

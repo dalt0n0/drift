@@ -261,6 +261,10 @@ export default function Report({ engagement }: Props) {
             </div>
           </div>
 
+          <div style={{ padding: '10px 24px', borderBottom: '1px solid var(--line)', fontSize: 12, color: 'var(--text-3)' }}>
+            Layout preview only. Changes here are not saved, and exports use the standard report template.
+          </div>
+
           {/* Blocks */}
           <div style={{ padding: '16px 24px' }}>
             {isLoading ? (

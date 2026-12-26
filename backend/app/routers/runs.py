@@ -1,5 +1,6 @@
 """Engagement run management router."""
-from __future__ import annotations
+# No "from __future__ import annotations" here: FastAPI cannot resolve postponed
+# annotations on endpoints wrapped by @limiter.limit.
 
 import math
 import uuid
@@ -10,8 +11,10 @@ from sqlalchemy import func, select
 
 from app.core import audit as audit_svc
 from app.core.deps import CurrentUser, DB
+from app.core.limits import RUN_LIMIT, limiter
 from app.core.permissions import Role, require_role
 from app.models.run import EngagementRun
+from app.plugins.manifest import PluginNotFoundError
 from app.schemas.engagement import (
     DryRunResponse,
     RunCreateRequest,
@@ -29,6 +32,7 @@ router = APIRouter(tags=["runs"])
     response_model=RunResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(RUN_LIMIT)
 async def create_run(
     engagement_id: uuid.UUID,
     body: RunCreateRequest,
@@ -48,6 +52,16 @@ async def create_run(
             plugin_names=body.plugin_names,
             safe_mode=body.safe_mode,
             params=body.params,
+        )
+    except PluginNotFoundError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "type": "about:blank",
+                "title": "Unknown Tool",
+                "status": 422,
+                "detail": str(e),
+            },
         )
     except AuthorizationNotConfirmedError as e:
         raise HTTPException(
@@ -171,6 +185,7 @@ async def get_run(
     response_model=RunResponse,
     status_code=status.HTTP_201_CREATED,
 )
+@limiter.limit(RUN_LIMIT)
 async def retry_run(
     run_id: uuid.UUID,
     request: Request,

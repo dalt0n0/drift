@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import enum
-import ipaddress
 import os
-import re
 import uuid
 from datetime import datetime, timezone
 
@@ -18,6 +16,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.config import get_settings
+from app.core.targets import Target, TargetError, check_hard_blocks, parse_scope_item
 from app.database import Base
 
 
@@ -62,36 +62,6 @@ class ScopeItem(Base):
 # Scope Validator
 # ---------------------------------------------------------------------------
 
-# Hard-blocked CIDRs — cannot be overridden
-BLOCKED_CIDRS = [
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "127.0.0.0/8",
-    "::1/128",
-    "169.254.0.0/16",
-    "fe80::/10",
-    "100.64.0.0/10",
-    "169.254.169.254/32",
-    "fd00:ec2::254/128",
-]
-
-# RFC 1918 ranges specifically — can be allowed with ALLOW_RFC1918=true
-RFC1918_CIDRS = [
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-]
-
-# Hard-blocked TLDs
-BLOCKED_TLDS = [".gov", ".mil"]
-
-# Hard-blocked domains
-BLOCKED_DOMAINS = ["metadata.google.internal", "metadata.azure.com"]
-
-_BLOCKED_NETWORKS = [ipaddress.ip_network(c, strict=False) for c in BLOCKED_CIDRS]
-_RFC1918_NETWORKS = [ipaddress.ip_network(c, strict=False) for c in RFC1918_CIDRS]
-
 
 class ScopeValidationError(Exception):
     """Raised when a scope item fails validation."""
@@ -102,113 +72,66 @@ class ScopeValidationError(Exception):
 
 
 class ScopeValidator:
-    """Validates scope items against hard-block lists."""
+    """Validates scope items before they are saved."""
 
     @staticmethod
-    def _allow_rfc1918() -> bool:
-        return os.environ.get("ALLOW_RFC1918", "").lower() in ("true", "1", "yes")
+    def private_ranges_enabled() -> bool:
+        """Instance-wide switch. Each engagement must also opt in."""
+        env = os.environ.get("ALLOW_RFC1918", "").lower() in ("true", "1", "yes")
+        return env or get_settings().ALLOW_RFC1918
 
-    @classmethod
-    def _is_rfc1918(cls, network: ipaddress.IPv4Network | ipaddress.IPv6Network) -> bool:
-        for rfc in _RFC1918_NETWORKS:
-            if network.version == rfc.version and network.subnet_of(rfc):
-                return True
-        return False
-
-    @classmethod
-    def _check_ip_or_cidr(cls, value: str) -> None:
-        """Validate an IP address or CIDR against blocked ranges."""
+    @staticmethod
+    def parse(scope_type: str, value: str) -> Target:
+        """Parse a scope item and check it matches its declared type."""
+        if scope_type not in {t.value for t in ScopeType}:
+            raise ScopeValidationError(
+                f"Unknown scope type: {scope_type}", blocked_reason="invalid"
+            )
         try:
-            # Try as network first
-            network = ipaddress.ip_network(value, strict=False)
-        except ValueError:
-            try:
-                addr = ipaddress.ip_address(value)
-                network = ipaddress.ip_network(f"{addr}/{addr.max_prefixlen}", strict=False)
-            except ValueError:
-                raise ScopeValidationError(f"Invalid IP/CIDR: {value}")
+            target = parse_scope_item(value)
+        except TargetError as e:
+            raise ScopeValidationError(str(e), blocked_reason="invalid") from None
 
-        for blocked in _BLOCKED_NETWORKS:
-            if network.version != blocked.version:
-                continue
-            # Check if the target overlaps with a blocked range
-            if network.overlaps(blocked):
-                # If it's RFC 1918 and the flag is set, allow it
-                if cls._allow_rfc1918() and cls._is_rfc1918(network):
-                    continue
-                raise ScopeValidationError(
-                    f"Target {value} overlaps with blocked range {blocked}",
-                    blocked_reason="hard_block",
-                )
+        expected = {scope_type}
+        if scope_type in (ScopeType.ip.value, ScopeType.cidr.value):
+            expected = {ScopeType.ip.value, ScopeType.cidr.value}
+        if target.kind not in expected:
+            raise ScopeValidationError(
+                f"'{value}' is a {target.kind}, not a {scope_type}", blocked_reason="invalid"
+            )
+        if target.port is not None and target.kind != ScopeType.url.value:
+            raise ScopeValidationError(
+                "Scope items cannot include a port. Use a URL to limit scope to one service.",
+                blocked_reason="invalid",
+            )
+        return target
 
     @classmethod
-    def _check_domain(cls, value: str) -> None:
-        """Validate a domain against blocked TLDs and domains."""
-        domain = value.lower().strip().rstrip(".")
-
-        for blocked_tld in BLOCKED_TLDS:
-            if domain.endswith(blocked_tld) or domain == blocked_tld.lstrip("."):
-                raise ScopeValidationError(
-                    f"Domain {value} uses blocked TLD {blocked_tld}",
-                    blocked_reason="hard_block",
-                )
-
-        for blocked_domain in BLOCKED_DOMAINS:
-            if domain == blocked_domain or domain.endswith(f".{blocked_domain}"):
-                raise ScopeValidationError(
-                    f"Domain {value} matches blocked domain {blocked_domain}",
-                    blocked_reason="hard_block",
-                )
+    def validate(
+        cls, scope_type: str, value: str, allow_private: bool | None = None
+    ) -> Target:
+        """Return the parsed scope item, or raise ScopeValidationError."""
+        target = cls.parse(scope_type, value)
+        if allow_private is None:
+            allow_private = cls.private_ranges_enabled()
+        try:
+            check_hard_blocks(target, allow_private)
+        except TargetError as e:
+            raise ScopeValidationError(str(e)) from None
+        return target
 
     @classmethod
-    def _check_url(cls, value: str) -> None:
-        """Extract domain from URL and validate."""
-        # Simple URL domain extraction
-        match = re.match(r"https?://([^/:]+)", value)
-        if match:
-            domain = match.group(1)
-            # Check if it's an IP
-            try:
-                ipaddress.ip_address(domain)
-                cls._check_ip_or_cidr(domain)
-                return
-            except ValueError:
-                pass
-            cls._check_domain(domain)
-        else:
-            raise ScopeValidationError(f"Invalid URL format: {value}")
-
-    @classmethod
-    def _check_wildcard(cls, value: str) -> None:
-        """Validate wildcard domain (e.g., *.example.com)."""
-        # Strip wildcard prefix
-        if value.startswith("*."):
-            domain = value[2:]
-        else:
-            domain = value
-        cls._check_domain(domain)
-
-    @classmethod
-    def validate(cls, scope_type: str, value: str) -> None:
-        """Validate a single scope item. Raises ScopeValidationError on failure."""
-        if scope_type in (ScopeType.cidr.value, ScopeType.ip.value):
-            cls._check_ip_or_cidr(value)
-        elif scope_type == ScopeType.domain.value:
-            cls._check_domain(value)
-        elif scope_type == ScopeType.url.value:
-            cls._check_url(value)
-        elif scope_type == ScopeType.wildcard.value:
-            cls._check_wildcard(value)
-        else:
-            raise ScopeValidationError(f"Unknown scope type: {scope_type}")
-
-    @classmethod
-    def validate_batch(cls, items: list[dict]) -> list[dict]:
+    def validate_batch(
+        cls, items: list[dict], allow_private: bool | None = None
+    ) -> list[dict]:
         """Validate multiple scope items. Returns list of error dicts for failures."""
         errors = []
         for item in items:
             try:
-                cls.validate(item["type"], item["value"])
+                if item.get("is_excluded"):
+                    cls.parse(item["type"], item["value"])
+                else:
+                    cls.validate(item["type"], item["value"], allow_private)
             except ScopeValidationError as e:
                 errors.append({
                     "type": item["type"],

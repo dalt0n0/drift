@@ -10,6 +10,9 @@ from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
 
+_REPORT_DIR = "/tmp/scoutsuite_report"
+
+
 class ScoutSuitePlugin(BasePlugin):
     manifest = PluginManifest(
         name="scoutsuite",
@@ -27,7 +30,7 @@ class ScoutSuitePlugin(BasePlugin):
 
     def build_command(self, inputs: dict) -> list[str]:
         provider = inputs.get("provider", "aws")
-        report_dir = inputs.get("report_dir", "/tmp/scoutsuite_report")
+        report_dir = _REPORT_DIR
         profile = inputs.get("aws_profile", "")
 
         cmd = [
@@ -43,7 +46,7 @@ class ScoutSuitePlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
-        report_dir = inputs.get("report_dir", "/tmp/scoutsuite_report")
+        report_dir = _REPORT_DIR
 
         # ScoutSuite writes a JSON report file, not stdout
         # Try to read it from the report directory

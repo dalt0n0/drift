@@ -31,7 +31,7 @@ class HttpxPlugin(BasePlugin):
             "-title",
             "-tech-detect",
             "-content-length",
-            "-follow-redirects",
+            "-follow-host-redirects",  # never follow a redirect off the scoped host
             "-threads", "50",
         ]
         if len(targets) == 1:

@@ -1,6 +1,9 @@
 # Secrets
 .env
 backend/.env
+# Local AI tool config, which can hold API keys
+opencode.json
+opencode.jsonc
 nginx/ssl/
 
 # Generated

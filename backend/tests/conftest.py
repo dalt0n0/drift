@@ -1,14 +1,33 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
+# The models use Postgres-only types, so the tests need a real Postgres database.
+# Every table in it is dropped after each test.
+TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "")
+if not TEST_DB_URL or "test" not in (make_url(TEST_DB_URL).database or ""):
+    raise pytest.UsageError(
+        "Set TEST_DATABASE_URL to an empty Postgres database with 'test' in its name, e.g. "
+        "postgresql+asyncpg://user:password@localhost:5432/drift_test"
+    )
+
+# Must be set before the app is imported.
+os.environ["DATABASE_URL"] = TEST_DB_URL
+os.environ["AUDIT_LOG_PATH"] = str(Path(tempfile.mkdtemp(prefix="drift-test-")) / "audit.jsonl")
+os.environ.pop("ALLOW_RFC1918", None)
+
+from app.core.limits import limiter
 from app.database import Base, get_db
 from app.main import app
 from app.models.user import User
@@ -17,14 +36,7 @@ from app.models import (  # noqa: F401
 )
 from app.core.security import hash_password
 
-# Use SQLite in-memory for tests (aiosqlite driver)
-TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
-
-_test_engine = create_async_engine(
-    TEST_DB_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
+_test_engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
 _TestSession = async_sessionmaker(_test_engine, expire_on_commit=False)
 
 
@@ -61,6 +73,18 @@ async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 app.dependency_overrides[get_db] = override_get_db
+
+
+@pytest.fixture(autouse=True)
+def isolate_from_services(monkeypatch):
+    """Tests share one client address, and must not reach Redis or real DNS."""
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr("app.services.run_executor.AsyncSessionLocal", _TestSession)
+
+    async def no_records(host: str) -> list[str]:
+        return []
+
+    monkeypatch.setattr("app.plugins.scope_guard.resolve_host", no_records)
 
 
 @pytest_asyncio.fixture

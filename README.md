@@ -132,13 +132,14 @@ python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).de
 | `ENVIRONMENT` | | `development` | Set to `production` to enable HSTS and disable debug endpoints. |
 | `DEBUG` | | `false` | `true` enables Swagger UI at `/api/docs`. Never true in production. |
 | `ALLOWED_ORIGINS` | | `http://localhost:3000` | Comma-separated CORS origins. |
-| `OPEN_REGISTRATION` | | `false` | `true` allows self-registration. Keep false in production. |
+| `OPEN_REGISTRATION` | | `false` | `true` allows self-registration with the lowest role (`client_readonly`). Keep false in production: engagements have no per-user access control yet. |
+| `TRUSTED_PROXIES` | | `172.16.0.0/12` (Compose) | IPs or CIDRs of reverse proxies allowed to set `X-Forwarded-For`. Used for rate limits and audit entries. |
 
 ### Engagement & Scope
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ALLOW_RFC1918` | `false` | Set `true` to allow RFC-1918 private IPs in scope. **Off by default** -- all private ranges are hard-blocked to prevent internal network scanning. |
+| `ALLOW_RFC1918` | `false` | Set `true` so that a lead can allow private targets on individual engagements. **Off by default.** Both settings are needed. |
 | `ENABLE_CLOUD_MODULES` | `false` | Set `true` to enable cloud security assessment plugins (Prowler, ScoutSuite, CloudSploit). Requires cloud credentials configured separately. |
 
 ### Database
@@ -329,7 +330,15 @@ The following are always blocked regardless of scope items:
 | TLDs | `.gov`, `.mil` |
 | Cloud metadata domains | `metadata.google.internal`, `metadata.azure.com` |
 
-To allow RFC-1918 ranges (e.g., internal network pentest with explicit authorization): set `ALLOW_RFC1918=true` in `.env`.
+To test private ranges (for example, an authorized internal pentest), set `ALLOW_RFC1918=true` in `.env`, then have a lead or admin tick **Allow private targets** on that engagement's Targets screen.
+
+How scope is applied:
+
+- Every target is checked when a run is requested and again just before each tool starts. Hard blocks also apply to the addresses a hostname resolves to.
+- A `domain` item covers its subdomains. A `url` item covers only that URL and the paths below it, not the whole host.
+- Exclusions always win. A CIDR that contains an excluded address is refused as a whole.
+- Runs are refused before the engagement's start date and after its end date.
+- Not covered: a tool resolves the hostname again itself, and may follow links or redirects. Use an egress firewall on the tools container if you need a hard guarantee.
 
 ---
 
@@ -419,7 +428,7 @@ Authorization: Bearer drk_<key>
 | POST | `/auth/refresh` | -- | Rotate refresh token |
 | POST | `/auth/logout` | any | Revoke current session |
 | POST | `/auth/logout-all` | any | Revoke all sessions |
-| POST | `/auth/register` | admin (prod) | Create user |
+| POST | `/auth/register` | -- | Self-register with the lowest role. Refused unless `OPEN_REGISTRATION=true` |
 | GET | `/auth/me` | any | Current user profile |
 | POST | `/auth/change-password` | any | Change password, invalidate all sessions |
 | POST | `/auth/mfa/setup` | any | Generate TOTP secret + provisioning URI |
@@ -545,7 +554,8 @@ Checklist before go-live:
 Security controls active in all environments:
 
 - Argon2id password hashing (64 MB RAM, 3 iterations, 4 lanes)
-- 5-failure brute-force lockout per username+IP per 15 minutes
+- 5-failure brute-force lockout per username per 15 minutes
+- Rate limits per client address: 10 logins and 20 run requests a minute, 300 requests a minute per endpoint
 - Rotating refresh tokens (httpOnly, Secure, SameSite=Strict)
 - AES-256-GCM field encryption for sensitive data (MFA secrets)
 - Hash-chained audit log -- tamper detection via `GET /api/audit/verify`

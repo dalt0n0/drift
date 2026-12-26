@@ -1,4 +1,5 @@
-from __future__ import annotations
+# No "from __future__ import annotations" here: FastAPI cannot resolve postponed
+# annotations on endpoints wrapped by @limiter.limit.
 
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -9,7 +10,9 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import audit as audit_svc
-from app.core.deps import CurrentUser, DB
+from app.core.deps import CurrentUser, DB, SignedInUser
+from app.core.limits import LOGIN_LIMIT, PASSWORD_LIMIT, REGISTER_LIMIT, limiter
+from app.core.permissions import Role
 from app.core.security import (
     create_access_token,
     generate_api_key,
@@ -72,13 +75,33 @@ async def _check_lockout(db: AsyncSession, username: str, ip: str) -> None:
         )
 
 
+async def _login_failed(
+    db: AsyncSession, request: Request, username: str, user: User | None, action: str
+) -> None:
+    """Record a failed login. Commits, because the 401 that follows rolls back."""
+    ip = audit_svc.get_client_ip(request)
+    await _record_attempt(db, username, ip, False)
+    await audit_svc.log(
+        db, action=action, actor_id=user.id if user else None, actor_ip=ip,
+        user_agent=request.headers.get("user-agent"),
+        resource_type="user", resource_id=str(user.id) if user else username[:256],
+        outcome="failure", request_id=request.headers.get("x-request-id"),
+    )
+    await db.commit()
+
+
 async def _record_attempt(db: AsyncSession, username: str, ip: str, success: bool) -> None:
     attempt = LoginAttempt(username=username, ip_address=ip, success=success)
     db.add(attempt)
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@limiter.limit(REGISTER_LIMIT)
 async def register(body: RegisterRequest, request: Request, db: DB):
+    """Self-registration. New accounts always get the lowest role."""
+    if not settings.OPEN_REGISTRATION:
+        raise _problem(403, "Registration Closed", "Ask an administrator to create your account.")
+
     existing = await db.execute(
         select(User).where(
             (User.username == body.username) | (User.email == body.email)
@@ -91,7 +114,7 @@ async def register(body: RegisterRequest, request: Request, db: DB):
         username=body.username,
         email=body.email,
         full_name=body.full_name,
-        role=body.role,
+        role=Role.client_readonly.name,
         hashed_password=hash_password(body.password),
     )
     db.add(user)
@@ -109,6 +132,7 @@ async def register(body: RegisterRequest, request: Request, db: DB):
 
 
 @router.post("/login", response_model=TokenResponse)
+@limiter.limit(LOGIN_LIMIT)
 async def login(body: LoginRequest, request: Request, response: Response, db: DB):
     ip = audit_svc.get_client_ip(request)
     ua = request.headers.get("user-agent")
@@ -120,22 +144,12 @@ async def login(body: LoginRequest, request: Request, response: Response, db: DB
 
     _invalid = _problem(401, "Unauthorized", "Invalid credentials")
 
-    if user is None or not user.is_active:
-        await _record_attempt(db, body.username, ip, False)
-        await audit_svc.log(
-            db, action="auth.login.failed", actor_ip=ip, user_agent=ua,
-            resource_type="user", resource_id=body.username, outcome="failure",
-            request_id=request.headers.get("x-request-id"),
-        )
-        raise _invalid
-
-    if not verify_password(body.password, user.hashed_password):
-        await _record_attempt(db, body.username, ip, False)
-        await audit_svc.log(
-            db, action="auth.login.failed", actor_id=user.id, actor_ip=ip, user_agent=ua,
-            resource_type="user", resource_id=str(user.id), outcome="failure",
-            request_id=request.headers.get("x-request-id"),
-        )
+    if (
+        user is None
+        or not user.is_active
+        or not verify_password(body.password, user.hashed_password)
+    ):
+        await _login_failed(db, request, body.username, user, "auth.login.failed")
         raise _invalid
 
     if user.mfa_enabled:
@@ -148,12 +162,7 @@ async def login(body: LoginRequest, request: Request, response: Response, db: DB
         except Exception:
             raise _problem(500, "Internal Error", "MFA configuration error")
         if not verify_totp(secret, body.totp_code):
-            await _record_attempt(db, body.username, ip, False)
-            await audit_svc.log(
-                db, action="auth.mfa.failed", actor_id=user.id, actor_ip=ip, user_agent=ua,
-                resource_type="user", resource_id=str(user.id), outcome="failure",
-                request_id=request.headers.get("x-request-id"),
-            )
+            await _login_failed(db, request, body.username, user, "auth.mfa.failed")
             raise _problem(401, "Unauthorized", "Invalid MFA code")
 
     if password_needs_rehash(user.hashed_password):
@@ -241,12 +250,16 @@ async def refresh_token(
         secure=settings.is_production, samesite="strict",
         max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 86400, path="/api/auth",
     )
-    return TokenResponse(access_token=access_token, expires_in=expires_in)
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        must_change_password=user.must_change_password,
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    request: Request, response: Response, db: DB, current_user: CurrentUser,
+    request: Request, response: Response, db: DB, current_user: SignedInUser,
     drift_refresh: str | None = Cookie(default=None, alias=_REFRESH_COOKIE),
 ):
     if drift_refresh:
@@ -338,12 +351,15 @@ async def mfa_disable(body: MFAConfirmRequest, request: Request, current_user: C
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@limiter.limit(PASSWORD_LIMIT)
 async def change_password(
     body: ChangePasswordRequest, request: Request,
-    current_user: CurrentUser, db: DB, response: Response,
+    current_user: SignedInUser, db: DB, response: Response,
 ):
     if not verify_password(body.current_password, current_user.hashed_password):
         raise _problem(401, "Unauthorized", "Current password is incorrect")
+    if body.new_password == body.current_password:
+        raise _problem(400, "Bad Request", "Choose a password you are not already using")
     current_user.hashed_password = hash_password(body.new_password)
     current_user.password_changed_at = datetime.now(timezone.utc)
     current_user.must_change_password = False
@@ -417,5 +433,5 @@ async def revoke_api_key(key_id: uuid.UUID, request: Request, current_user: Curr
 
 
 @router.get("/me", response_model=UserResponse)
-async def me(current_user: CurrentUser):
+async def me(current_user: SignedInUser):
     return current_user

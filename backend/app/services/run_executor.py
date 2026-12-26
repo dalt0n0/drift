@@ -8,8 +8,12 @@ from datetime import datetime, timezone
 import structlog
 
 from app.database import AsyncSessionLocal
+from app.models.engagement import Engagement
 from app.models.finding import Finding, FindingSeverity, FindingStatus
 from app.models.run import EngagementRun, RunStatus
+from app.plugins.params import params_for
+from app.plugins.scope_guard import ScopePolicy
+from app.services.run_policy import engagement_block_reason, plugin_block_reason
 
 logger = structlog.get_logger(__name__)
 
@@ -85,6 +89,12 @@ async def _create_suggested_findings(
     if created:
         await db.flush()
     return created
+
+
+async def _is_cancelled(db, run: EngagementRun) -> bool:
+    """Re-read the run's status, which the API may have changed."""
+    await db.refresh(run, attribute_names=["status"])
+    return run.status == RunStatus.cancelled.value
 
 
 async def execute_run(run_id: uuid.UUID) -> None:
@@ -166,6 +176,10 @@ async def execute_run(run_id: uuid.UUID) -> None:
                 return publish
 
             for plugin_name in plugin_names:
+                if await _is_cancelled(db, run):
+                    log_lines.append("Run cancelled. Remaining tools were not started.")
+                    break
+
                 # Update checkpoint: mark plugin as current
                 run.checkpoint = {
                     **run.checkpoint,
@@ -186,14 +200,34 @@ async def execute_run(run_id: uuid.UUID) -> None:
                     log_lines.append(f"[{plugin_name}] ERROR: {msg}")
                     continue
 
+                # Read the engagement and scope again for every tool: either may have
+                # changed since the run was requested.
+                engagement = await db.get(
+                    Engagement, run.engagement_id, populate_existing=True
+                )
+                blocked = engagement_block_reason(engagement) or plugin_block_reason(
+                    engagement, plugin_name, plugin_cls.manifest.is_intrusive
+                )
+                if blocked:
+                    logger.warning(
+                        "run_executor.plugin_blocked",
+                        plugin=plugin_name,
+                        run_id=str(run_id),
+                        reason=blocked,
+                    )
+                    errors.append(f"{plugin_name}: blocked ({blocked})")
+                    log_lines.append(f"[{plugin_name}] BLOCKED: {blocked}")
+                    results[plugin_name] = {"status": "skipped", "reason": blocked}
+                    continue
+
                 try:
                     plugin = plugin_cls()
                     inputs = {
+                        **params_for(plugin_name, params),
                         "targets": [target] if target else [],
-                        "target": target,
                         "engagement_id": str(run.engagement_id),
-                        **{k: v for k, v in params.items() if k not in ("target",)},
                     }
+                    scope = await ScopePolicy.load(db, engagement)
 
                     log_lines.append(f"[{plugin_name}] Starting — target: {target or '(none)'}")
 
@@ -201,6 +235,7 @@ async def execute_run(run_id: uuid.UUID) -> None:
                         inputs=inputs,
                         run_id=run.id,
                         publish=_make_publish(plugin_name),
+                        scope=scope,
                     )
                     results[plugin_name] = result
 
@@ -268,8 +303,9 @@ async def execute_run(run_id: uuid.UUID) -> None:
                 r.get("status") not in ("error", "skipped")
                 for r in results.values()
             )
-            run.status = RunStatus.completed.value if all_ok else RunStatus.failed.value
-            run.completed_at = datetime.now(timezone.utc)
+            if not await _is_cancelled(db, run):
+                run.status = RunStatus.completed.value if all_ok else RunStatus.failed.value
+                run.completed_at = datetime.now(timezone.utc)
             run.checkpoint = {
                 **run.checkpoint,
                 "current_plugin": None,

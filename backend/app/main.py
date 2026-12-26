@@ -5,11 +5,12 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
+from slowapi.middleware import SlowAPIMiddleware
 
 from app.config import get_settings
+from app.core.limits import limiter
 from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 from app.core.websocket import ws_engagement_handler
 from app.database import engine
@@ -41,12 +42,15 @@ from app.routers import users as users_router
 logger = structlog.get_logger(__name__)
 settings = get_settings()
 
-limiter = Limiter(key_func=get_remote_address)
-
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("drift.startup", version=settings.APP_VERSION, env=settings.ENVIRONMENT)
+    if settings.placeholder_secrets:
+        # The example values are public, so anyone could forge an admin token.
+        raise RuntimeError(
+            "Set real values before starting: " + ", ".join(settings.placeholder_secrets)
+        )
     # Register all plugins on startup
     from app.plugins.registry import register_all_plugins
     register_all_plugins()
@@ -69,7 +73,8 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-    # -- Middleware (outermost first) --
+    # -- Middleware (outermost last) --
+    app.add_middleware(SlowAPIMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestIDMiddleware)
     app.add_middleware(

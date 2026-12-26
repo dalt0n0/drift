@@ -34,6 +34,7 @@ class EngagementUpdateRequest(BaseModel):
     status: str | None = None
     start_date: datetime | None = None
     end_date: datetime | None = None
+    allow_private_targets: bool | None = None
 
     @field_validator("status")
     @classmethod
@@ -58,6 +59,7 @@ class EngagementResponse(BaseModel):
     authorization_letter_path: str | None
     authorization_hash: str | None
     authorization_confirmed: bool
+    allow_private_targets: bool
     created_at: datetime
     updated_at: datetime
 

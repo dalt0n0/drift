@@ -17,11 +17,19 @@ api.interceptors.response.use(
   (res) => res,
   (err) => {
     const url: string = err.config?.url ?? ''
-    const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/refresh')
+    // These return 401 for a wrong password or an expired cookie, not a dead session
+    const isAuthEndpoint = ['/auth/login', '/auth/refresh', '/auth/change-password'].some(p => url.includes(p))
     if (err.response?.status === 401 && !isAuthEndpoint) {
       localStorage.removeItem('drift.token')
       localStorage.removeItem('drift.user')
       window.location.href = '/login'
+    }
+    // The server refuses everything else until a required password change is done
+    if (
+      err.response?.data?.detail?.title === 'Password Change Required' &&
+      window.location.pathname !== '/change-password'
+    ) {
+      window.location.href = '/change-password'
     }
     return Promise.reject(err)
   },

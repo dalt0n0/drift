@@ -7,13 +7,13 @@ import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import structlog
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.core.client_ip import get_client_ip  # noqa: F401  (used as audit.get_client_ip)
 from app.models.audit import AuditEntry
 
 logger = structlog.get_logger(__name__)
@@ -213,11 +213,3 @@ async def run_daily_integrity_check(db: AsyncSession) -> dict:
         "message": message if message else "Audit chain integrity verified successfully.",
         "entries_checked": entries_checked,
     }
-
-
-def get_client_ip(request: Any) -> str:
-    """Extract real client IP, respecting X-Forwarded-For set by trusted proxy."""
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"

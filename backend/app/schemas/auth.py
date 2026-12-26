@@ -3,30 +3,19 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
+
+from app.core.passwords import NewPassword
 
 
 class RegisterRequest(BaseModel):
+    # Reject unknown fields, so that sending "role" fails instead of being ignored.
+    model_config = ConfigDict(extra="forbid")
+
     username: str
     email: EmailStr
     full_name: str
-    password: str
-    role: str = "tester"
-
-    @field_validator("password")
-    @classmethod
-    def password_strength(cls, v: str) -> str:
-        if len(v) < 12:
-            raise ValueError("Password must be at least 12 characters")
-        return v
-
-    @field_validator("role")
-    @classmethod
-    def valid_role(cls, v: str) -> str:
-        allowed = {"admin", "lead", "tester", "viewer", "client_readonly"}
-        if v not in allowed:
-            raise ValueError(f"Role must be one of {allowed}")
-        return v
+    password: NewPassword
 
 
 class LoginRequest(BaseModel):
@@ -53,19 +42,12 @@ class MFAConfirmRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password: str
-
-    @field_validator("new_password")
-    @classmethod
-    def password_strength(cls, v: str) -> str:
-        if len(v) < 12:
-            raise ValueError("Password must be at least 12 characters")
-        return v
+    new_password: NewPassword
 
 
 class CreateAPIKeyRequest(BaseModel):
     name: str
-    expires_days: int | None = None
+    expires_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class APIKeyResponse(BaseModel):

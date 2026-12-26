@@ -29,9 +29,6 @@ class SubfinderPlugin(BasePlugin):
         else:
             # Multiple domains: use comma-separated
             cmd.extend(["-d", ",".join(targets)])
-        # Optional: custom resolvers
-        if inputs.get("resolvers_file"):
-            cmd.extend(["-rL", inputs["resolvers_file"]])
         return cmd
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:

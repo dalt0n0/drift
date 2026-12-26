@@ -14,6 +14,7 @@ from app.core import audit as audit_svc
 from app.core.deps import CurrentUser, DB
 from app.core.permissions import Role, require_role
 from app.models.engagement import Engagement, EngagementStatus
+from app.models.scope import ScopeValidator
 from app.schemas.engagement import (
     EngagementCreateRequest,
     EngagementListResponse,
@@ -175,8 +176,26 @@ async def update_engagement(
         "title": engagement.title,
         "status": engagement.status,
         "client_name": engagement.client_name,
+        "allow_private_targets": engagement.allow_private_targets,
     }
 
+    if (
+        body.allow_private_targets is not None
+        and body.allow_private_targets != engagement.allow_private_targets
+    ):
+        require_role(current_user.role, Role.lead)
+        if body.allow_private_targets and not ScopeValidator.private_ranges_enabled():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "type": "about:blank",
+                    "title": "Private Targets Disabled",
+                    "status": 400,
+                    "detail": "Set ALLOW_RFC1918=true on the server before allowing "
+                    "private targets on an engagement.",
+                },
+            )
+        engagement.allow_private_targets = body.allow_private_targets
     if body.title is not None:
         engagement.title = body.title
     if body.client_name is not None:
@@ -196,6 +215,7 @@ async def update_engagement(
         "title": engagement.title,
         "status": engagement.status,
         "client_name": engagement.client_name,
+        "allow_private_targets": engagement.allow_private_targets,
     }
 
     await audit_svc.log(

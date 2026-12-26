@@ -5,6 +5,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 
 ---
 
+## [Unreleased]
+
+### Security
+- Self-registration is refused unless `OPEN_REGISTRATION=true`, and can no longer choose a role
+- Scope, exclusions, engagement dates and authorization are enforced before every tool starts
+- Hard blocks apply to URLs, CIDRs, alternative IP spellings and the addresses hostnames resolve to
+- Run parameters are checked against an allow-list for each tool; targets cannot be read as options
+- Failed logins now count towards the lockout and appear in the audit log
+- API keys work again, and expired keys are refused
+- Rate limits are applied, and `X-Forwarded-For` is read only from trusted proxies
+- A required password change is enforced by the server, and password rules apply everywhere
+- The app refuses to start with the example secrets from `.env.example`
+
+### Changed
+- **Action needed for internal tests:** `ALLOW_RFC1918=true` is no longer enough. A lead must also allow private targets on each engagement. Run `alembic upgrade head`
+- **Action needed behind a proxy:** set `TRUSTED_PROXIES` to your proxy's address
+- A `url` scope item no longer authorizes the whole host. Add a `domain` or `ip` item for that
+- Cancelling a run stops it before the next tool, and it stays cancelled
+- Unknown run parameters, including `flags`, are rejected. `flags` never had any effect
+
+### Removed
+- Vault screen, notifications and activity panel, which showed placeholder data
+
+---
+
 ## [0.1.0] - 2026-04-21
 
 ### Added

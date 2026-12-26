@@ -9,9 +9,12 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.engagement import Engagement, EngagementStatus
+from app.models.engagement import Engagement
 from app.models.run import EngagementRun, RunStatus
 from app.plugins.manifest import PluginManifest, PluginRegistry, registry
+from app.plugins.params import ParamError, clean_params, target_kind
+from app.plugins.scope_guard import ScopePolicy, ScopeViolationError, check_username
+from app.services.run_policy import engagement_block_reason, plugin_block_reason
 
 logger = structlog.get_logger(__name__)
 
@@ -70,11 +73,19 @@ class OrchestratorService:
                 manifest = self.registry.get(plugin_name)
             except Exception:
                 continue
-            if manifest.is_intrusive and not engagement.authorization_confirmed:
-                raise AuthorizationNotConfirmedError(
-                    f"Cannot run intrusive plugin '{plugin_name}' without "
-                    f"confirmed authorization on engagement {engagement.id}"
-                )
+            reason = plugin_block_reason(engagement, plugin_name, manifest.is_intrusive)
+            if reason:
+                raise AuthorizationNotConfirmedError(reason)
+
+    async def _check_target(
+        self, engagement: Engagement, plugin_names: list[str], target: str
+    ) -> None:
+        """Reject an out-of-scope target up front. The executor checks it again."""
+        kinds = {target_kind(name) for name in plugin_names}
+        if "host" in kinds:
+            (await ScopePolicy.load(self.db, engagement)).check(target)
+        elif "username" in kinds:
+            check_username(target)
 
     async def create_run(
         self,
@@ -94,17 +105,15 @@ class OrchestratorService:
         """
         engagement = await self._get_engagement(engagement_id)
 
-        if engagement.status not in (
-            EngagementStatus.active.value,
-            EngagementStatus.draft.value,
-        ):
+        blocked = engagement_block_reason(engagement)
+        if blocked:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
                     "type": "about:blank",
                     "title": "Bad Request",
                     "status": 400,
-                    "detail": f"Engagement is '{engagement.status}', must be 'active' or 'draft'.",
+                    "detail": blocked,
                 },
             )
 
@@ -121,10 +130,35 @@ class OrchestratorService:
         if not safe_mode:
             self._verify_authorization_for_intrusive(engagement, plan_names)
 
+        try:
+            params = clean_params(plan_names, params)
+            if params.get("target"):
+                await self._check_target(engagement, plan_names, params["target"])
+        except ParamError as e:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "type": "about:blank",
+                    "title": "Invalid Parameters",
+                    "status": 422,
+                    "detail": str(e),
+                },
+            )
+        except ScopeViolationError as e:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "type": "about:blank",
+                    "title": "Target Not Allowed",
+                    "status": 403,
+                    "detail": str(e),
+                },
+            )
+
         pipeline_config = {
             "plugins": plan_names,
             "safe_mode": safe_mode,
-            "params": params or {},
+            "params": params,
             "plugin_configs": {
                 p.name: {
                     "timeout_seconds": p.timeout_seconds,
@@ -168,12 +202,17 @@ class OrchestratorService:
                     "detail": "Cannot retry a run with no pipeline configuration.",
                 },
             )
+        # Runs created before parameters were validated may hold "flags", which no
+        # tool ever used.
+        params = {
+            k: v for k, v in (original.pipeline_config.get("params") or {}).items() if k != "flags"
+        }
         return await self.create_run(
             engagement_id=original.engagement_id,
             triggered_by=triggered_by,
             plugin_names=original.pipeline_config.get("plugins"),
             safe_mode=original.pipeline_config.get("safe_mode", False),
-            params=original.pipeline_config.get("params"),
+            params=params,
         )
 
     async def resume_run(self, run_id: uuid.UUID) -> EngagementRun:

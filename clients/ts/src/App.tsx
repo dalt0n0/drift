@@ -9,7 +9,6 @@ import Dashboard from './screens/Dashboard'
 import Findings from './screens/Findings'
 import Targets from './screens/Targets'
 import Runs from './screens/Runs'
-import Vault from './screens/Vault'
 import Audit from './screens/Audit'
 import Report from './screens/Report'
 import Settings from './screens/Settings'
@@ -23,7 +22,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
-type Screen = 'dashboard' | 'targets' | 'findings' | 'runs' | 'report' | 'vault' | 'audit' | 'settings'
+type Screen = 'dashboard' | 'targets' | 'findings' | 'runs' | 'report' | 'audit' | 'settings'
 
 function AppShell() {
   const navigate = useNavigate()
@@ -36,7 +35,6 @@ function AppShell() {
   const [selectedOrgId, setSelectedOrgId] = useState<string | null>(
     () => localStorage.getItem('drift.orgId')
   )
-  const [railOpen, setRailOpen] = useState(false)
   const [newEngOpen, setNewEngOpen] = useState(false)
 
   const { data: user } = useQuery({ queryKey: ['me'], queryFn: getMe, staleTime: 60_000 })
@@ -79,7 +77,6 @@ function AppShell() {
     if (p.startsWith('/targets')) return 'targets'
     if (p.startsWith('/runs')) return 'runs'
     if (p.startsWith('/report')) return 'report'
-    if (p.startsWith('/vault')) return 'vault'
     if (p.startsWith('/audit')) return 'audit'
     if (p.startsWith('/settings')) return 'settings'
     return 'dashboard'
@@ -111,8 +108,6 @@ function AppShell() {
       onSelectEngagement={e => { setEngagementId(e.id); localStorage.setItem('drift.engagementId', e.id) }}
       screen={screenFromPath()}
       onNav={handleNav}
-      railOpen={railOpen}
-      onToggleRail={() => setRailOpen(r => !r)}
       onSignOut={handleSignOut}
     >
       <Routes>
@@ -121,7 +116,6 @@ function AppShell() {
         <Route path="/targets" element={<Targets engagement={engagement} />} />
         <Route path="/runs" element={<Runs engagement={engagement} />} />
         <Route path="/report" element={<Report engagement={engagement} />} />
-        <Route path="/vault" element={<Vault engagement={engagement} />} />
         <Route path="/audit" element={<Audit engagement={engagement} />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -56,6 +56,10 @@ async def _get_engagement_with_access(
     return engagement
 
 
+def _private_allowed(engagement: Engagement) -> bool:
+    return engagement.allow_private_targets and ScopeValidator.private_ranges_enabled()
+
+
 @router.get("", response_model=list[ScopeItemResponse])
 async def list_scope_items(
     engagement_id: uuid.UUID,
@@ -84,28 +88,33 @@ async def add_scope_item(
 ):
     """Add a scope item to an engagement."""
     require_role(current_user.role, Role.tester)
-    await _get_engagement_with_access(engagement_id, current_user, db)
+    engagement = await _get_engagement_with_access(engagement_id, current_user, db)
 
-    # Validate against hard-blocks (exclusions bypass validation)
-    if not body.is_excluded:
-        try:
-            ScopeValidator.validate(body.type, body.value)
-        except ScopeValidationError as e:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={
-                    "type": "about:blank",
-                    "title": "Scope Validation Failed",
-                    "status": 400,
-                    "detail": str(e),
-                    "blocked_reason": e.blocked_reason,
-                },
-            )
+    # Exclusions skip the hard-block check but must still be readable, otherwise
+    # they could not be enforced.
+    try:
+        if body.is_excluded:
+            value = ScopeValidator.parse(body.type, body.value).value
+        else:
+            value = ScopeValidator.validate(
+                body.type, body.value, _private_allowed(engagement)
+            ).value
+    except ScopeValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "type": "about:blank",
+                "title": "Scope Validation Failed",
+                "status": 400,
+                "detail": str(e),
+                "blocked_reason": e.blocked_reason,
+            },
+        )
 
     scope_item = ScopeItem(
         engagement_id=engagement_id,
         type=body.type,
-        value=body.value,
+        value=value,
         is_excluded=body.is_excluded,
         notes=body.notes,
     )
@@ -122,7 +131,7 @@ async def add_scope_item(
         after_state={
             "engagement_id": str(engagement_id),
             "type": body.type,
-            "value": body.value,
+            "value": value,
             "is_excluded": body.is_excluded,
         },
         request_id=request.headers.get("x-request-id"),
@@ -141,15 +150,11 @@ async def add_scope_items_batch(
 ):
     """Add multiple scope items at once. Validates all before inserting any."""
     require_role(current_user.role, Role.tester)
-    await _get_engagement_with_access(engagement_id, current_user, db)
+    engagement = await _get_engagement_with_access(engagement_id, current_user, db)
 
-    # Validate all non-excluded items first
-    items_to_validate = [
-        {"type": item.type, "value": item.value}
-        for item in body.items
-        if not item.is_excluded
-    ]
-    errors = ScopeValidator.validate_batch(items_to_validate)
+    errors = ScopeValidator.validate_batch(
+        [item.model_dump() for item in body.items], _private_allowed(engagement)
+    )
     if errors:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -167,7 +172,7 @@ async def add_scope_items_batch(
         scope_item = ScopeItem(
             engagement_id=engagement_id,
             type=item.type,
-            value=item.value,
+            value=ScopeValidator.parse(item.type, item.value).value,
             is_excluded=item.is_excluded,
             notes=item.notes,
         )

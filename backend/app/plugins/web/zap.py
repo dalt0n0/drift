@@ -28,7 +28,7 @@ class ZAPPlugin(BasePlugin):
         target = targets[0] if targets else ""
         # Use ZAP baseline scan (passive) or full scan (active) depending on mode
         active = inputs.get("active_scan", False)
-        report_path = inputs.get("report_path", "/tmp/zap_report.json")
+        report_path = "/tmp/zap_report.json"
 
         if active:
             # Full active scan

@@ -66,6 +66,10 @@ class BasePlugin(ABC):
         """
         ...
 
+    def build_stdin(self, inputs: dict) -> str | None:
+        """Text to send to the tool on standard input, if it needs any."""
+        return None
+
     @scope_guard
     async def run(
         self,
@@ -74,6 +78,9 @@ class BasePlugin(ABC):
         publish: Callable[[dict], Coroutine] | None = None,
     ) -> dict:
         """Execute the plugin's tool and return structured results.
+
+        Callers must also pass ``scope``, a ScopePolicy. The scope_guard decorator
+        consumes it, and nothing runs without it.
 
         Args:
             inputs: Must contain "targets" and optionally "engagement_id".
@@ -115,7 +122,7 @@ class BasePlugin(ABC):
                 publish=publish,
                 tools_container=tools_container,
             )
-            result = await runner.run(cmd)
+            result = await runner.run(cmd, stdin=self.build_stdin(inputs))
 
             # Parse output
             parsed = self.parse_output(result, inputs)

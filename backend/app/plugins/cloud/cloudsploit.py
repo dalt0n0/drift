@@ -27,7 +27,7 @@ class CloudSploitPlugin(BasePlugin):
 
     def build_command(self, inputs: dict) -> list[str]:
         provider = inputs.get("provider", "aws")
-        config_file = inputs.get("config_file", "/etc/cloudsploit/config.js")
+        config_file = "/etc/cloudsploit/config.js"
 
         cmd = [
             "cloudsploit",

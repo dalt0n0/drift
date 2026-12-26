@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Ic } from '../components/Icon'
 import { Button, Card, EmptyState, FieldRow, Input, Modal, Select, Spinner, Tag } from '../components/primitives'
 import { getRuns, createRun, confirmAuthorization, cancelRun, retryRun, deleteRun } from '../api'
+import { errorMessage } from '../api/errors'
 import type { Engagement, EngagementRun } from '../types'
 
 interface Props { engagement: Engagement | null }
@@ -16,7 +17,7 @@ const PLUGINS = [
   { id: 'gobuster', label: 'Gobuster — dir brute-force', category: 'web' },
   { id: 'ffuf', label: 'ffuf — web fuzzer', category: 'web' },
   { id: 'sslyze', label: 'SSLyze — TLS analysis', category: 'crypto' },
-  { id: 'enum4linux_ng', label: 'enum4linux-ng — SMB enum', category: 'network' },
+  { id: 'enum4linux-ng', label: 'enum4linux-ng — SMB enum', category: 'network' },
 ]
 
 const statusColors: Record<string, string> = {
@@ -34,23 +35,21 @@ function LaunchModal({
   const qc = useQueryClient()
   const [plugin, setPlugin] = useState(PLUGINS[0].id)
   const [target, setTarget] = useState('')
-  const [extraFlags, setExtraFlags] = useState('')
   const [runError, setRunError] = useState('')
 
   const run = useMutation({
-    mutationFn: () => createRun(engagement.id, plugin, { target, flags: extraFlags }),
+    mutationFn: () => createRun(engagement.id, plugin, { target }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['runs', engagement.id] })
       setRunError('')
       onClose()
     },
     onError: (err: unknown) => {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail
-      setRunError(typeof detail === 'string' ? detail : 'Failed to launch scan.')
+      setRunError(errorMessage(err, 'Failed to launch scan.'))
     },
   })
 
-  const isAuthError = runError.toLowerCase().includes('authorization')
+  const isAuthError = runError.toLowerCase().includes('confirmed authorization')
 
   return (
     <Modal open={open} onClose={onClose} title="Launch scan" width={500}>
@@ -63,11 +62,8 @@ function LaunchModal({
         <FieldRow label="Target *">
           <Input value={target} onChange={setTarget} placeholder="api.example.com or https://example.com" />
         </FieldRow>
-        <FieldRow label="Extra flags">
-          <Input value={extraFlags} onChange={setExtraFlags} placeholder="-Tuning 1 2 3" />
-        </FieldRow>
         <div style={{ padding: '10px 12px', background: 'var(--bg-2)', borderRadius: 6, fontSize: 12, color: 'var(--text-3)' }}>
-          All runs are scope-validated before execution. Out-of-scope targets will be rejected.
+          The target must be in scope and not excluded. It is checked again just before each tool starts.
         </div>
 
         {runError && (
@@ -120,6 +116,7 @@ function RunDetail({ run, engagementId, onMutate }: { run: EngagementRun; engage
   const retry = useMutation({
     mutationFn: () => retryRun(run.id),
     onSuccess: onMutate,
+    onError: err => window.alert(errorMessage(err, 'Failed to retry the run.')),
   })
 
   const del = useMutation({

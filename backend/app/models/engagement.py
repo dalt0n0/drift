@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     String,
     Text,
+    false,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -72,6 +73,11 @@ class Engagement(Base):
     )
     authorization_confirmed: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
+    )
+    # Lets this engagement test private (RFC 1918) addresses. ALLOW_RFC1918 must
+    # also be enabled for the instance.
+    allow_private_targets: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, nullable=False
