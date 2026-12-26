@@ -2,9 +2,21 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Annotated
 
-from pydantic import BaseModel, field_validator
+from pydantic import AfterValidator, BaseModel, field_validator, model_validator
+
+from app.core.permissions import RoleName
+from app.models.engagement import EngagementStatus
+from app.models.run import RunStatus
+from app.models.scope import ScopeType
+
+
+# A time without an offset is taken as UTC
+UtcDatetime = Annotated[
+    datetime, AfterValidator(lambda v: v if v.tzinfo else v.replace(tzinfo=timezone.utc))
+]
 
 
 # ---------------------------------------------------------------------------
@@ -15,8 +27,8 @@ class EngagementCreateRequest(BaseModel):
     title: str
     client_name: str = ""
     description: str | None = None
-    start_date: datetime | None = None
-    end_date: datetime | None = None
+    start_date: UtcDatetime | None = None
+    end_date: UtcDatetime | None = None
     organization_id: uuid.UUID | None = None
 
     @field_validator("title")
@@ -26,24 +38,23 @@ class EngagementCreateRequest(BaseModel):
             raise ValueError("Title cannot be empty")
         return v.strip()
 
+    @model_validator(mode="after")
+    def dates_in_order(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("The end date cannot be before the start date")
+        return self
+
 
 class EngagementUpdateRequest(BaseModel):
     title: str | None = None
     client_name: str | None = None
     description: str | None = None
-    status: str | None = None
-    start_date: datetime | None = None
-    end_date: datetime | None = None
+    status: EngagementStatus | None = None
+    start_date: UtcDatetime | None = None
+    end_date: UtcDatetime | None = None
     allow_private_targets: bool | None = None
 
-    @field_validator("status")
-    @classmethod
-    def valid_status(cls, v: str | None) -> str | None:
-        if v is not None:
-            allowed = {"draft", "active", "paused", "completed", "archived"}
-            if v not in allowed:
-                raise ValueError(f"Status must be one of {allowed}")
-        return v
+    model_config = {"use_enum_values": True}
 
 
 class EngagementResponse(BaseModel):
@@ -51,14 +62,18 @@ class EngagementResponse(BaseModel):
     title: str
     client_name: str
     description: str | None
-    status: str
+    status: EngagementStatus
     start_date: datetime | None
     end_date: datetime | None
     owner_id: uuid.UUID
     organization_id: uuid.UUID | None
-    authorization_letter_path: str | None
+    authorization_filename: str | None
     authorization_hash: str | None
+    authorization_signatory: str | None
+    authorization_expires_at: datetime | None
     authorization_confirmed: bool
+    authorization_confirmed_at: datetime | None
+    authorization_confirmed_by: uuid.UUID | None
     allow_private_targets: bool
     created_at: datetime
     updated_at: datetime
@@ -74,23 +89,39 @@ class EngagementListResponse(BaseModel):
     pages: int
 
 
+class MemberAddRequest(BaseModel):
+    user_id: uuid.UUID
+
+
+class MemberResponse(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    full_name: str
+    role: RoleName
+    added_at: datetime
+
+    @classmethod
+    def from_member(cls, member) -> MemberResponse:
+        return cls(
+            user_id=member.user.id,
+            username=member.user.username,
+            full_name=member.user.full_name,
+            role=member.user.role,
+            added_at=member.added_at,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Scope schemas
 # ---------------------------------------------------------------------------
 
 class ScopeItemCreateRequest(BaseModel):
-    type: str
+    type: ScopeType
     value: str
     is_excluded: bool = False
     notes: str | None = None
 
-    @field_validator("type")
-    @classmethod
-    def valid_type(cls, v: str) -> str:
-        allowed = {"cidr", "domain", "url", "ip", "wildcard"}
-        if v not in allowed:
-            raise ValueError(f"Scope type must be one of {allowed}")
-        return v
+    model_config = {"use_enum_values": True}
 
     @field_validator("value")
     @classmethod
@@ -103,7 +134,7 @@ class ScopeItemCreateRequest(BaseModel):
 class ScopeItemResponse(BaseModel):
     id: uuid.UUID
     engagement_id: uuid.UUID
-    type: str
+    type: ScopeType
     value: str
     is_excluded: bool
     notes: str | None
@@ -129,7 +160,7 @@ class RunCreateRequest(BaseModel):
 class RunResponse(BaseModel):
     id: uuid.UUID
     engagement_id: uuid.UUID
-    status: str
+    status: RunStatus
     pipeline_config: dict | None
     checkpoint: dict | None
     triggered_by: uuid.UUID | None

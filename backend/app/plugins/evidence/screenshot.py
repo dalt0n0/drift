@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import uuid
 from datetime import datetime, timezone
 
 import structlog
+
+from app.config import get_settings
+from app.services import storage
 
 logger = structlog.get_logger(__name__)
 
@@ -125,28 +127,4 @@ async def capture_screenshots_batch(
 
 async def _store_screenshot(object_key: str, data: bytes) -> None:
     """Store screenshot bytes to MinIO."""
-    try:
-        from app.config import get_settings
-        from minio import Minio
-
-        settings = get_settings()
-        client = Minio(
-            settings.MINIO_ENDPOINT,
-            access_key=settings.MINIO_ROOT_USER,
-            secret_key=settings.MINIO_ROOT_PASSWORD,
-            secure=settings.MINIO_SECURE,
-        )
-        bucket = settings.MINIO_BUCKET_ARTIFACTS
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-
-        client.put_object(
-            bucket,
-            object_key,
-            io.BytesIO(data),
-            length=len(data),
-            content_type="image/png",
-        )
-    except Exception as e:
-        logger.warning("evidence.screenshot_store_error", path=object_key, error=str(e))
-        raise
+    await storage.put(get_settings().MINIO_BUCKET_ARTIFACTS, object_key, data, "image/png")

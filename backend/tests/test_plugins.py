@@ -16,7 +16,7 @@ class TestPluginRegistration:
         register_all_plugins(reg)
 
         all_plugins = reg.list_all()
-        assert len(all_plugins) == 13  # 9 passive + 4 active
+        assert len(all_plugins) == 28  # 9 passive + 4 active
 
     def test_passive_plugins_count(self):
         from app.plugins.registry import register_all_plugins
@@ -25,7 +25,7 @@ class TestPluginRegistration:
         register_all_plugins(reg)
 
         passive = [p for p in reg.list_all() if not p.is_intrusive]
-        assert len(passive) == 9
+        assert len(passive) == 12
 
     def test_active_plugins_count(self):
         from app.plugins.registry import register_all_plugins
@@ -34,7 +34,7 @@ class TestPluginRegistration:
         register_all_plugins(reg)
 
         active = reg.list_intrusive()
-        assert len(active) == 4
+        assert len(active) == 16
 
     def test_safe_mode_excludes_intrusive(self):
         from app.plugins.registry import register_all_plugins
@@ -135,7 +135,7 @@ class TestPluginRegistration:
         all_names = [p.name for p in reg.list_all()]
         plan = reg.get_execution_plan(all_names, safe_mode=False)
 
-        assert len(plan) == 13
+        assert len(plan) == 28
 
     def test_plugin_manifests_are_frozen(self):
         from app.plugins.registry import register_all_plugins

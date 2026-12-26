@@ -139,7 +139,7 @@ class TestNucleiPlugin:
         assert "nuclei" in cmd
         assert "-u" in cmd
         assert "https://example.com" in cmd
-        assert "-json" in cmd
+        assert "-jsonl" in cmd
 
     def test_build_command_multiple_targets(self):
         p = self.Plugin()
@@ -249,7 +249,7 @@ class TestFfufPlugin:
         assert "ffuf" in cmd
         assert "-u" in cmd
         assert "FUZZ" in " ".join(cmd)
-        assert "-of" in cmd
+        assert "-json" in cmd  # one result per line on stdout
 
     def test_parse_output_json(self):
         p = self.Plugin()
@@ -260,7 +260,7 @@ class TestFfufPlugin:
                  "input": {"FUZZ": "admin"}, "redirectlocation": ""},
             ]
         }
-        parsed = p.parse_output(make_result(json.dumps(output)), {})
+        parsed = p.parse_output(make_result(json.dumps(output["results"][0])), {})
         assert parsed["total"] == 1
         assert parsed["findings"][0]["status"] == 200
 
@@ -483,12 +483,8 @@ class TestNiktoPlugin:
 
     def test_parse_output_json(self):
         p = self.Plugin()
-        data = {
-            "vulnerabilities": [
-                {"id": "123", "OSVDB": "OSVDB-0", "method": "GET",
-                 "url": "/", "msg": "Server version disclosed"},
-            ]
-        }
-        parsed = p.parse_output(make_result(json.dumps(data)), {})
+        output = "+ Target IP: 203.0.113.1\n+ /admin/: Server version disclosed (OSVDB-123)\n"
+        parsed = p.parse_output(make_result(output), {})
         assert parsed["total"] == 1
+        assert parsed["findings"][0]["path"] == "/admin/"
         assert "Server version" in parsed["findings"][0]["msg"]

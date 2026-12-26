@@ -6,20 +6,36 @@ import json
 import uuid
 
 import structlog
-from fastapi import WebSocket, WebSocketDisconnect, status
+from fastapi import HTTPException, WebSocket, WebSocketDisconnect, status
 
+from app.core.access import get_engagement
+from app.core.permissions import Role, require_role
 from app.core.security import decode_access_token
+from app.database import AsyncSessionLocal
+from app.models.user import User
 
 logger = structlog.get_logger(__name__)
 
 
-async def _authenticate_ws(websocket: WebSocket) -> dict | None:
-    """Authenticate WebSocket connection via ?token=<jwt> query param."""
-    token = websocket.query_params.get("token")
-    if not token:
+async def _authorize(websocket: WebSocket, engagement_id: str) -> User | None:
+    """Return the signed-in user if they may watch this engagement."""
+    payload = decode_access_token(websocket.query_params.get("token") or "")
+    if not payload or not payload.get("sub"):
         return None
-    payload = decode_access_token(token)
-    return payload
+    try:
+        engagement_uuid, user_uuid = uuid.UUID(engagement_id), uuid.UUID(payload["sub"])
+    except ValueError:
+        return None
+    async with AsyncSessionLocal() as db:
+        user = await db.get(User, user_uuid)
+        if user is None or not user.is_active or user.must_change_password:
+            return None
+        try:
+            require_role(user.role, Role.viewer)
+            await get_engagement(db, user, engagement_uuid)
+        except HTTPException:
+            return None
+        return user
 
 
 async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> None:
@@ -30,16 +46,11 @@ async def ws_engagement_handler(websocket: WebSocket, engagement_id: str) -> Non
 
     Event types: output, progress, finding, error, done
     """
-    # Authenticate
-    payload = await _authenticate_ws(websocket)
-    if payload is None:
+    user = await _authorize(websocket, engagement_id)
+    if user is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
-
-    user_id = payload.get("sub")
-    if not user_id:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
+    user_id = str(user.id)
 
     await websocket.accept()
 

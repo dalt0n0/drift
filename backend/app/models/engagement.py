@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     Boolean,
     DateTime,
-    Enum,
     ForeignKey,
     Index,
     String,
@@ -74,6 +73,22 @@ class Engagement(Base):
     authorization_confirmed: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )
+    authorization_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Who signed the letter for the client, and when it stops being valid
+    authorization_signatory: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    authorization_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    authorization_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    authorization_confirmed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "users.id", name="fk_engagements_authorization_confirmed_by", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
     # Lets this engagement test private (RFC 1918) addresses. ALLOW_RFC1918 must
     # also be enabled for the instance.
     allow_private_targets: Mapped[bool] = mapped_column(
@@ -92,6 +107,7 @@ class Engagement(Base):
     scope_items = relationship(
         "ScopeItem", back_populates="engagement", cascade="all, delete-orphan"
     )
+    members = relationship("EngagementMember", cascade="all, delete-orphan")
     runs = relationship(
         "EngagementRun", back_populates="engagement", cascade="all, delete-orphan"
     )

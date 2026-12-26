@@ -12,6 +12,16 @@ from app.models.engagement import Engagement, EngagementStatus
 _RUNNABLE_STATUSES = {EngagementStatus.active.value, EngagementStatus.draft.value}
 
 
+def passed(end: datetime | None, now: datetime) -> bool:
+    if end is None:
+        return False
+    end = end.astimezone(timezone.utc)
+    # The UI sends dates as midnight UTC. The end date itself is still in range.
+    if end.time() == time.min:
+        end += timedelta(days=1)
+    return now >= end
+
+
 def engagement_block_reason(engagement: Engagement, now: datetime | None = None) -> str | None:
     """Return why the engagement cannot be tested now, or None if it can."""
     now = now or datetime.now(timezone.utc)
@@ -22,22 +32,26 @@ def engagement_block_reason(engagement: Engagement, now: datetime | None = None)
     if engagement.start_date and now < engagement.start_date:
         return f"The engagement does not start until {engagement.start_date:%Y-%m-%d} (UTC)."
 
-    if engagement.end_date:
-        end = engagement.end_date.astimezone(timezone.utc)
-        # The UI sends dates as midnight UTC. The end date itself is still in range.
-        if end.time() == time.min:
-            end += timedelta(days=1)
-        if now >= end:
-            return f"The engagement ended on {engagement.end_date:%Y-%m-%d} (UTC)."
+    if passed(engagement.end_date, now):
+        return f"The engagement ended on {engagement.end_date:%Y-%m-%d} (UTC)."
 
     return None
 
 
-def plugin_block_reason(engagement: Engagement, plugin_name: str, is_intrusive: bool) -> str | None:
+def plugin_block_reason(
+    engagement: Engagement, plugin_name: str, is_intrusive: bool, now: datetime | None = None
+) -> str | None:
     """Return why this plugin cannot run on the engagement, or None if it can."""
-    if is_intrusive and not engagement.authorization_confirmed:
+    if not is_intrusive:
+        return None
+    if not engagement.authorization_confirmed:
         return (
-            f"Cannot run intrusive plugin '{plugin_name}' without "
-            f"confirmed authorization on engagement {engagement.id}"
+            f"'{plugin_name}' is intrusive and needs confirmed authorization. "
+            "Upload the signed letter and have a lead confirm it."
+        )
+    if passed(engagement.authorization_expires_at, now or datetime.now(timezone.utc)):
+        return (
+            f"'{plugin_name}' is intrusive and the authorization letter expired on "
+            f"{engagement.authorization_expires_at:%Y-%m-%d} (UTC)."
         )
     return None

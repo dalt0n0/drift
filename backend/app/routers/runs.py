@@ -10,6 +10,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, s
 from sqlalchemy import func, select
 
 from app.core import audit as audit_svc
+from app.core.access import get_engagement
+from app.core.access import get_run as load_run
 from app.core.deps import CurrentUser, DB
 from app.core.limits import RUN_LIMIT, limiter
 from app.core.permissions import Role, require_role
@@ -43,6 +45,7 @@ async def create_run(
 ):
     """Create a new run for an engagement."""
     require_role(current_user.role, Role.tester)
+    await get_engagement(db, current_user, engagement_id)
 
     orch = OrchestratorService(db)
     try:
@@ -105,7 +108,8 @@ async def list_engagement_runs(
     page_size: int = Query(default=20, ge=1, le=100),
 ):
     """List all runs for an engagement."""
-    require_role(current_user.role, Role.tester)
+    require_role(current_user.role, Role.viewer)
+    await get_engagement(db, current_user, engagement_id)
 
     query = select(EngagementRun).where(EngagementRun.engagement_id == engagement_id)
     count_query = select(func.count(EngagementRun.id)).where(
@@ -142,6 +146,7 @@ async def dry_run(
 ):
     """Preview an execution plan without creating a run."""
     require_role(current_user.role, Role.tester)
+    await get_engagement(db, current_user, engagement_id)
 
     orch = OrchestratorService(db)
     result = await orch.dry_run(
@@ -160,24 +165,8 @@ async def get_run(
     db: DB,
 ):
     """Get a specific run by ID."""
-    require_role(current_user.role, Role.tester)
-
-    result = await db.execute(
-        select(EngagementRun).where(EngagementRun.id == run_id)
-    )
-    run = result.scalar_one_or_none()
-    if not run:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "type": "about:blank",
-                "title": "Not Found",
-                "status": 404,
-                "detail": "Run not found.",
-            },
-        )
-
-    return run
+    require_role(current_user.role, Role.viewer)
+    return await load_run(db, current_user, run_id)
 
 
 @router.post(
@@ -195,6 +184,7 @@ async def retry_run(
 ):
     """Create a fresh run with the same plugin/params configuration."""
     require_role(current_user.role, Role.tester)
+    await load_run(db, current_user, run_id)
 
     orch = OrchestratorService(db)
     try:
@@ -236,6 +226,7 @@ async def resume_run(
 ):
     """Resume a paused or failed run."""
     require_role(current_user.role, Role.tester)
+    await load_run(db, current_user, run_id)
 
     orch = OrchestratorService(db)
     try:
@@ -273,6 +264,7 @@ async def cancel_run(
 ):
     """Cancel a pending or running run."""
     require_role(current_user.role, Role.tester)
+    await load_run(db, current_user, run_id)
 
     orch = OrchestratorService(db)
     run = await orch.cancel_run(run_id)
@@ -299,15 +291,7 @@ async def delete_run(
 ):
     """Permanently delete a run record. Only allowed for completed/failed/cancelled runs."""
     require_role(current_user.role, Role.tester)
-
-    result = await db.execute(select(EngagementRun).where(EngagementRun.id == run_id))
-    run = result.scalar_one_or_none()
-    if not run:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"type": "about:blank", "title": "Not Found", "status": 404,
-                    "detail": "Run not found."},
-        )
+    run = await load_run(db, current_user, run_id)
 
     if run.status in ("pending", "running"):
         raise HTTPException(
@@ -327,4 +311,3 @@ async def delete_run(
         request_id=request.headers.get("x-request-id"),
     )
     await db.delete(run)
-    await db.commit()

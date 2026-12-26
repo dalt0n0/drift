@@ -9,9 +9,9 @@ from fastapi.responses import Response
 from sqlalchemy import select
 
 from app.core import audit as audit_svc
+from app.core.access import get_engagement
 from app.core.deps import CurrentUser, DB
 from app.core.permissions import Role, require_role
-from app.models.engagement import Engagement
 from app.models.finding import Finding
 from app.models.scope import ScopeItem
 from app.schemas.finding import ReportRequest
@@ -61,7 +61,7 @@ async def generate_report(
     else:
         require_role(current_user.role, Role.tester)
 
-    engagement = await _get_engagement_or_404(db, engagement_id)
+    engagement = await get_engagement(db, current_user, engagement_id)
     findings = await _get_findings(db, engagement_id)
     scope_items = await _get_scope(db, engagement_id)
 
@@ -141,7 +141,7 @@ async def get_sbom(
     a full SBOM via Syft.
     """
     require_role(current_user.role, Role.viewer)
-    await _get_engagement_or_404(db, engagement_id)
+    await get_engagement(db, current_user, engagement_id)
 
     import json
     from datetime import datetime, timezone
@@ -175,23 +175,13 @@ async def get_sbom(
 # Helpers
 # ---------------------------------------------------------------------------
 
-async def _get_engagement_or_404(db: DB, engagement_id: uuid.UUID) -> Engagement:
-    row = await db.get(Engagement, engagement_id)
-    if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"type": "about:blank", "title": "Not Found",
-                    "status": 404, "detail": "Engagement not found"},
-        )
-    return row
-
-
 async def _get_findings(db: DB, engagement_id: uuid.UUID) -> list[Finding]:
     result = await db.execute(
         select(Finding)
         .where(Finding.engagement_id == engagement_id)
-        .where(Finding.status != "false_positive")
-        .order_by(Finding.severity, Finding.created_at)
+        # Only reviewed findings: suggestions from tools have not been checked by a person
+        .where(Finding.status.not_in(("suggested", "false_positive")))
+        .order_by(Finding.created_at)
     )
     return list(result.scalars().all())
 

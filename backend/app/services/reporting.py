@@ -4,14 +4,16 @@ from __future__ import annotations
 import csv
 import io
 import json
-import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import structlog
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader
+
+from app.config import get_settings
+from app.services import storage
 
 logger = structlog.get_logger(__name__)
 
@@ -25,7 +27,8 @@ _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 def _jinja_env() -> Environment:
     return Environment(
         loader=FileSystemLoader(str(_TEMPLATES_DIR)),
-        autoescape=select_autoescape(["html", "xml"]),
+        # select_autoescape goes by file extension and would skip "*.html.jinja2"
+        autoescape=True,
     )
 
 
@@ -294,6 +297,7 @@ def generate_sarif_report(
 ) -> tuple[bytes, str]:
     """Generate a SARIF 2.1.0 report for CI/CD integration."""
     finding_dicts = [_finding_to_dict(f) for f in findings]
+    finding_dicts.sort(key=lambda f: _SEVERITY_ORDER.get(f.get("severity", "info"), 99))
     eng_dict = _engagement_to_dict(engagement)
 
     # Build rules from unique finding titles
@@ -448,27 +452,10 @@ async def store_report_minio(
     content_type = content_types.get(file_extension, "application/octet-stream")
 
     try:
-        from app.config import get_settings
-        from minio import Minio
-
-        settings = get_settings()
-        client = Minio(
-            settings.MINIO_ENDPOINT,
-            access_key=settings.MINIO_ROOT_USER,
-            secret_key=settings.MINIO_ROOT_PASSWORD,
-            secure=settings.MINIO_SECURE,
+        await storage.put(
+            get_settings().MINIO_BUCKET_REPORTS, object_key, report_bytes, content_type
         )
-        bucket = settings.MINIO_BUCKET_REPORTS
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-
-        import io as _io
-        client.put_object(
-            bucket, object_key, _io.BytesIO(report_bytes),
-            length=len(report_bytes), content_type=content_type,
-        )
-        logger.info("reporting.stored", path=object_key, size=len(report_bytes))
-    except Exception as exc:
+    except storage.StorageError as exc:
         logger.warning("reporting.store_error", error=str(exc))
 
     return object_key

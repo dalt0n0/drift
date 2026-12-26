@@ -8,6 +8,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import storage
 from tests.conftest import _create_user, get_token
 
 pytestmark = pytest.mark.asyncio
@@ -88,30 +89,33 @@ async def test_update_engagement(client: AsyncClient, tester_user):
     assert resp.json()["status"] == "active"
 
 
-async def test_delete_engagement_requires_lead(client: AsyncClient, tester_user, lead_user):
-    tester_token = await get_token(client, "tester_user")
-    lead_token = await get_token(client, "lead_user")
+async def test_owner_and_lead_can_delete(client: AsyncClient, tester_user, lead_user):
+    for username in ("tester_user", "lead_user"):
+        tester = {"Authorization": f"Bearer {await get_token(client, 'tester_user')}"}
+        resp = await client.post(
+            "/api/engagements", json={"title": "Delete Test"}, headers=tester
+        )
+        eng_id = resp.json()["id"]
+        headers = {"Authorization": f"Bearer {await get_token(client, username)}"}
+        assert (await client.delete(f"/api/engagements/{eng_id}", headers=headers)).status_code == 204
+        assert (await client.get(f"/api/engagements/{eng_id}", headers=headers)).status_code == 404
 
-    create_resp = await client.post(
+
+async def test_dates_must_be_in_order(client: AsyncClient, tester_user):
+    headers = {"Authorization": f"Bearer {await get_token(client, 'tester_user')}"}
+    late, early = "2026-05-02", "2026-05-01T00:00:00Z"
+    resp = await client.post(
         "/api/engagements",
-        json={"title": "Delete Test", "client_name": "Client"},
-        headers={"Authorization": f"Bearer {tester_token}"},
+        json={"title": "t", "start_date": late, "end_date": early}, headers=headers,
     )
-    eng_id = create_resp.json()["id"]
-
-    # Tester can't delete
-    resp = await client.delete(
-        f"/api/engagements/{eng_id}",
-        headers={"Authorization": f"Bearer {tester_token}"},
+    assert resp.status_code == 422
+    resp = await client.post(
+        "/api/engagements", json={"title": "t", "start_date": late}, headers=headers
     )
-    assert resp.status_code == 403
-
-    # Lead can delete (archive)
-    resp = await client.delete(
-        f"/api/engagements/{eng_id}",
-        headers={"Authorization": f"Bearer {lead_token}"},
-    )
-    assert resp.status_code == 204
+    url = f"/api/engagements/{resp.json()['id']}"
+    assert (await client.patch(url, json={"end_date": early}, headers=headers)).status_code == 422
+    resp = await client.patch(url, json={"start_date": None, "end_date": early}, headers=headers)
+    assert (resp.status_code, resp.json()["start_date"]) == (200, None)
 
 
 async def test_engagement_not_found(client: AsyncClient, tester_user):
@@ -125,7 +129,7 @@ async def test_engagement_not_found(client: AsyncClient, tester_user):
 
 
 async def test_authorization_upload_and_confirm(
-    client: AsyncClient, tester_user, lead_user
+    client: AsyncClient, tester_user, lead_user, fake_storage
 ):
     tester_token = await get_token(client, "tester_user")
     lead_token = await get_token(client, "lead_user")
@@ -139,10 +143,11 @@ async def test_authorization_upload_and_confirm(
     eng_id = create_resp.json()["id"]
 
     # Upload authorization letter
-    file_content = b"This is the authorization letter content."
+    file_content = b"%PDF-1.7 This is the authorization letter content."
     resp = await client.post(
         f"/api/engagements/{eng_id}/authorization",
-        files={"file": ("auth_letter.pdf", io.BytesIO(file_content), "application/pdf")},
+        files={"file": ("../auth_letter.pdf", io.BytesIO(file_content), "application/pdf")},
+        data={"signatory": "Jo Client"},
         headers={"Authorization": f"Bearer {tester_token}"},
     )
     assert resp.status_code == 200
@@ -164,6 +169,47 @@ async def test_authorization_upload_and_confirm(
     )
     assert resp.status_code == 200
     assert resp.json()["authorization_confirmed"] is True
+
+    # The stored letter can be read back under a safe name
+    letter = f"/api/engagements/{eng_id}/authorization/letter"
+    resp = await client.get(letter, headers={"Authorization": f"Bearer {tester_token}"})
+    assert resp.content == file_content
+    assert resp.headers["content-disposition"] == "attachment; filename*=UTF-8''auth_letter.pdf"
+
+    # A new letter has to be confirmed again
+    resp = await client.post(
+        f"/api/engagements/{eng_id}/authorization",
+        files={"file": ("new.pdf", b"%PDF-1.7 new", "application/pdf")},
+        data={"signatory": "Jo Client", "expires_at": "2020-01-01"},
+        headers={"Authorization": f"Bearer {tester_token}"},
+    )
+    assert resp.json()["authorization_confirmed"] is False
+    resp = await client.post(
+        f"/api/engagements/{eng_id}/authorization/confirm",
+        headers={"Authorization": f"Bearer {lead_token}"},
+    )
+    assert "expired" in resp.json()["detail"]["detail"]
+
+
+async def test_authorization_upload_problems(client: AsyncClient, tester_user, monkeypatch):
+    headers = {"Authorization": f"Bearer {await get_token(client, 'tester_user')}"}
+    resp = await client.post("/api/engagements", json={"title": "t"}, headers=headers)
+    url = f"/api/engagements/{resp.json()['id']}"
+
+    async def upload(content):
+        return await client.post(
+            f"{url}/authorization", files={"file": ("letter.pdf", content)},
+            data={"signatory": "Jo Client"}, headers=headers,
+        )
+
+    assert (await upload(b"<html>not a letter</html>")).status_code == 415
+
+    async def broken(*args):
+        raise storage.StorageError("down")
+
+    monkeypatch.setattr(storage, "put", broken)
+    assert (await upload(b"%PDF-1.7")).status_code == 503
+    assert (await client.get(url, headers=headers)).json()["authorization_hash"] is None
 
 
 async def test_confirm_without_upload_fails(client: AsyncClient, lead_user):

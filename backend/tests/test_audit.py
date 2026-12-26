@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import audit as audit_svc
 from app.models.audit import AuditEntry
+
+from .conftest import _TestSession, get_token
 
 pytestmark = pytest.mark.asyncio
 
@@ -98,7 +102,7 @@ async def test_sensitive_fields_redacted(db: AsyncSession):
 
 async def test_audit_log_all_fields(db: AsyncSession):
     import uuid
-    actor = uuid.uuid4()
+    actor = uuid.uuid4()  # not an existing user: entries outlive the people in them
     entry = await audit_svc.log(
         db,
         action="user.login",
@@ -118,3 +122,36 @@ async def test_audit_log_all_fields(db: AsyncSession):
     assert entry.resource_type == "user"
     assert entry.outcome == "success"
     assert entry.request_id == "req-123"
+
+
+async def test_chain_survives_concurrent_writes(client):
+    async def write(i):
+        async with _TestSession() as session:
+            await audit_svc.log(session, action=f"parallel.{i}")
+            await asyncio.sleep(0.01)
+            await session.commit()
+
+    await asyncio.gather(*(write(i) for i in range(12)))
+    async with _TestSession() as session:
+        assert await audit_svc.verify_chain(session) == (True, "")
+
+
+async def test_chain_survives_deleting_a_user(client, admin_user, tester_user):
+    await client.post("/api/auth/login", json={"username": "tester_user", "password": "wrong"})
+    tester = await get_token(client, "tester_user")
+    assert tester
+    headers = {"Authorization": f"Bearer {await get_token(client, 'admin_user')}"}
+    assert (await client.delete(f"/api/users/{tester_user.id}", headers=headers)).status_code == 204
+    async with _TestSession() as session:
+        assert await audit_svc.verify_chain(session) == (True, "")
+
+
+async def test_file_copy_holds_only_committed_entries(db: AsyncSession):
+    path = Path(audit_svc.settings.AUDIT_LOG_PATH)
+    path.unlink(missing_ok=True)
+    await audit_svc.log(db, action="kept")
+    await db.commit()
+    await audit_svc.log(db, action="undone")
+    await db.rollback()
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [entry["action"] for entry in lines] == ["kept"]

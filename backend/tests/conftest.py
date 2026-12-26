@@ -8,13 +8,14 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from argon2 import PasswordHasher
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 # The models use Postgres-only types, so the tests need a real Postgres database.
-# Every table in it is dropped after each test.
+# Everything in it is deleted.
 TEST_DB_URL = os.environ.get("TEST_DATABASE_URL", "")
 if not TEST_DB_URL or "test" not in (make_url(TEST_DB_URL).database or ""):
     raise pytest.UsageError(
@@ -27,6 +28,7 @@ os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["AUDIT_LOG_PATH"] = str(Path(tempfile.mkdtemp(prefix="drift-test-")) / "audit.jsonl")
 os.environ.pop("ALLOW_RFC1918", None)
 
+from app.core import security
 from app.core.limits import limiter
 from app.database import Base, get_db
 from app.main import app
@@ -40,6 +42,11 @@ _test_engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
 _TestSession = async_sessionmaker(_test_engine, expire_on_commit=False)
 
 
+# Real hashing settings would take most of the test run
+security._ph = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+_tables_ready = False
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     loop = asyncio.new_event_loop()
@@ -49,11 +56,17 @@ def event_loop():
 
 @pytest_asyncio.fixture(scope="function", autouse=True)
 async def setup_db():
+    global _tables_ready
     async with _test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        if not _tables_ready:
+            await conn.run_sync(Base.metadata.drop_all)
+            await conn.run_sync(Base.metadata.create_all)
+            _tables_ready = True
     yield
     async with _test_engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        # Deleting is much faster than TRUNCATE on nearly empty tables
+        for table in reversed(Base.metadata.sorted_tables):
+            await conn.execute(table.delete())
 
 
 @pytest_asyncio.fixture
@@ -80,11 +93,28 @@ def isolate_from_services(monkeypatch):
     """Tests share one client address, and must not reach Redis or real DNS."""
     monkeypatch.setattr(limiter, "enabled", False)
     monkeypatch.setattr("app.services.run_executor.AsyncSessionLocal", _TestSession)
+    monkeypatch.setattr("app.core.websocket.AsyncSessionLocal", _TestSession)
 
     async def no_records(host: str) -> list[str]:
         return []
 
     monkeypatch.setattr("app.plugins.scope_guard.resolve_host", no_records)
+
+
+@pytest.fixture
+def fake_storage(monkeypatch) -> dict:
+    """Object storage kept in a dict."""
+    objects: dict = {}
+
+    async def put(bucket, key, data, content_type):
+        objects[bucket, key] = data
+
+    async def get(bucket, key):
+        return objects[bucket, key]
+
+    monkeypatch.setattr("app.services.storage.put", put)
+    monkeypatch.setattr("app.services.storage.get", get)
+    return objects
 
 
 @pytest_asyncio.fixture

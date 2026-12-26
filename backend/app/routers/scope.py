@@ -8,8 +8,9 @@ from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.core import audit as audit_svc
+from app.core.access import get_engagement
 from app.core.deps import CurrentUser, DB
-from app.core.permissions import Role, require_role, role_from_str
+from app.core.permissions import Role, require_role
 from app.models.engagement import Engagement
 from app.models.scope import ScopeItem, ScopeValidator, ScopeValidationError
 from app.schemas.engagement import (
@@ -20,40 +21,6 @@ from app.schemas.engagement import (
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/engagements/{engagement_id}/scope", tags=["scope"])
-
-
-async def _get_engagement_with_access(
-    engagement_id: uuid.UUID, current_user, db
-) -> Engagement:
-    """Helper to get engagement with access check."""
-    result = await db.execute(
-        select(Engagement).where(Engagement.id == engagement_id)
-    )
-    engagement = result.scalar_one_or_none()
-    if not engagement:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={
-                "type": "about:blank",
-                "title": "Not Found",
-                "status": 404,
-                "detail": "Engagement not found.",
-            },
-        )
-
-    user_role = role_from_str(current_user.role)
-    if user_role < Role.lead and engagement.owner_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail={
-                "type": "about:blank",
-                "title": "Forbidden",
-                "status": 403,
-                "detail": "Access denied.",
-            },
-        )
-
-    return engagement
 
 
 def _private_allowed(engagement: Engagement) -> bool:
@@ -67,8 +34,8 @@ async def list_scope_items(
     db: DB,
 ):
     """List all scope items for an engagement."""
-    require_role(current_user.role, Role.tester)
-    await _get_engagement_with_access(engagement_id, current_user, db)
+    require_role(current_user.role, Role.viewer)
+    await get_engagement(db, current_user, engagement_id)
 
     result = await db.execute(
         select(ScopeItem)
@@ -88,7 +55,7 @@ async def add_scope_item(
 ):
     """Add a scope item to an engagement."""
     require_role(current_user.role, Role.tester)
-    engagement = await _get_engagement_with_access(engagement_id, current_user, db)
+    engagement = await get_engagement(db, current_user, engagement_id)
 
     # Exclusions skip the hard-block check but must still be readable, otherwise
     # they could not be enforced.
@@ -150,7 +117,7 @@ async def add_scope_items_batch(
 ):
     """Add multiple scope items at once. Validates all before inserting any."""
     require_role(current_user.role, Role.tester)
-    engagement = await _get_engagement_with_access(engagement_id, current_user, db)
+    engagement = await get_engagement(db, current_user, engagement_id)
 
     errors = ScopeValidator.validate_batch(
         [item.model_dump() for item in body.items], _private_allowed(engagement)
@@ -209,7 +176,7 @@ async def delete_scope_item(
 ):
     """Remove a scope item from an engagement."""
     require_role(current_user.role, Role.tester)
-    await _get_engagement_with_access(engagement_id, current_user, db)
+    await get_engagement(db, current_user, engagement_id)
 
     result = await db.execute(
         select(ScopeItem).where(

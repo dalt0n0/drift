@@ -2,21 +2,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated
 
-from pydantic import AfterValidator, BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr
 
 from app.core.passwords import NewPassword
-from app.core.permissions import LABEL_TO_ROLE
-
-
-def _valid_role(role: str) -> str:
-    if role not in LABEL_TO_ROLE:
-        raise ValueError(f"Role must be one of: {', '.join(LABEL_TO_ROLE)}")
-    return role
-
-
-RoleName = Annotated[str, AfterValidator(_valid_role)]
+from app.core.permissions import RoleName
 
 
 class UserResponse(BaseModel):
@@ -24,7 +14,7 @@ class UserResponse(BaseModel):
     username: str
     email: str
     full_name: str
-    role: str
+    role: RoleName
     is_active: bool
     mfa_enabled: bool
     created_at: datetime

@@ -7,11 +7,10 @@ import uuid
 import structlog
 from fastapi import APIRouter, Query
 from fastapi.responses import Response
-from sqlalchemy import select
 
+from app.core.access import get_engagement
 from app.core.deps import CurrentUser, DB
 from app.core.permissions import Role, require_role
-from app.models.engagement import Engagement
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/sbom", tags=["sbom"])
@@ -62,15 +61,7 @@ async def get_engagement_sbom(
     """
     require_role(current_user.role, Role.viewer)
 
-    # Verify engagement exists
-    engagement = await db.get(Engagement, engagement_id)
-    if not engagement:
-        from fastapi import HTTPException, status
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"type": "about:blank", "title": "Not Found",
-                    "status": 404, "detail": "Engagement not found"},
-        )
+    await get_engagement(db, current_user, engagement_id)
 
     from app.services.sbom import build_cyclonedx, build_spdx
 

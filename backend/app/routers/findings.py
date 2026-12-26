@@ -7,15 +7,16 @@ from datetime import datetime, timezone
 
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
 from app.core import audit as audit_svc
+from app.core.access import get_engagement, get_run, not_found
+from app.core.access import get_finding as load_finding
 from app.core import attack as attack_svc
 from app.core import cvss as cvss_svc
 from app.core.deps import CurrentUser, DB
 from app.core.permissions import Role, require_role
-from app.models.engagement import Engagement
-from app.models.finding import Finding
+from app.models.finding import Finding, FindingSeverity, FindingStatus
 from app.schemas.finding import (
     CVEEnrichRequest,
     CVEEnrichResponse,
@@ -29,6 +30,9 @@ from app.schemas.finding import (
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["findings"])
+
+# Most severe first. The enum lists them in that order.
+SEVERITY_ORDER = case({s.value: i for i, s in enumerate(FindingSeverity)}, value=Finding.severity)
 
 
 # ---------------------------------------------------------------------------
@@ -46,21 +50,21 @@ async def list_findings(
     db: DB,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    severity: str | None = Query(None),
-    status: str | None = Query(None, alias="status"),
+    severity: FindingSeverity | None = Query(None),
+    status: FindingStatus | None = Query(None),
     tool: str | None = Query(None),
     cisa_kev: bool | None = Query(None),
 ):
     """List findings for an engagement with filtering and pagination."""
     require_role(current_user.role, Role.viewer)
-    await _get_engagement_or_404(db, engagement_id)
+    await get_engagement(db, current_user, engagement_id)
 
     q = select(Finding).where(Finding.engagement_id == engagement_id)
 
     if severity:
-        q = q.where(Finding.severity == severity)
+        q = q.where(Finding.severity == severity.value)
     if status:
-        q = q.where(Finding.status == status)
+        q = q.where(Finding.status == status.value)
     if tool:
         q = q.where(Finding.discovered_by == tool)
     if cisa_kev is not None:
@@ -69,7 +73,7 @@ async def list_findings(
     total_q = select(func.count()).select_from(q.subquery())
     total = (await db.execute(total_q)).scalar_one()
 
-    q = q.order_by(Finding.severity, Finding.created_at.desc())
+    q = q.order_by(SEVERITY_ORDER, Finding.created_at.desc(), Finding.id)
     q = q.offset((page - 1) * page_size).limit(page_size)
     rows = (await db.execute(q)).scalars().all()
 
@@ -104,7 +108,12 @@ async def create_finding(
 ):
     """Create a finding manually. Tools also write findings via this path."""
     require_role(current_user.role, Role.tester)
-    await _get_engagement_or_404(db, engagement_id)
+    await get_engagement(db, current_user, engagement_id)
+
+    if body.run_id:
+        run = await get_run(db, current_user, body.run_id)
+        if run.engagement_id != engagement_id:
+            raise not_found("Run")
 
     # Auto-tag ATT&CK techniques if not provided
     attack_ids = body.attack_technique_ids
@@ -165,7 +174,7 @@ async def get_finding(
     db: DB,
 ):
     require_role(current_user.role, Role.viewer)
-    finding = await _get_finding_or_404(db, finding_id)
+    finding = await load_finding(db, current_user, finding_id)
     return FindingResponse.model_validate(finding)
 
 
@@ -182,7 +191,7 @@ async def update_finding(
     db: DB,
 ):
     require_role(current_user.role, Role.tester)
-    finding = await _get_finding_or_404(db, finding_id)
+    finding = await load_finding(db, current_user, finding_id)
 
     before_state = {"severity": finding.severity, "status": finding.status}
     changed = body.model_dump(exclude_none=True)
@@ -220,7 +229,7 @@ async def delete_finding(
     db: DB,
 ):
     require_role(current_user.role, Role.tester)
-    finding = await _get_finding_or_404(db, finding_id)
+    finding = await load_finding(db, current_user, finding_id)
 
     await audit_svc.log(
         db,
@@ -299,27 +308,3 @@ async def calculate_cvss(
     return CVSSCalculateResponse(**result)
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-async def _get_engagement_or_404(db: DB, engagement_id: uuid.UUID) -> Engagement:
-    row = await db.get(Engagement, engagement_id)
-    if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"type": "about:blank", "title": "Not Found",
-                    "status": 404, "detail": "Engagement not found"},
-        )
-    return row
-
-
-async def _get_finding_or_404(db: DB, finding_id: uuid.UUID) -> Finding:
-    row = await db.get(Finding, finding_id)
-    if not row:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"type": "about:blank", "title": "Not Found",
-                    "status": 404, "detail": "Finding not found"},
-        )
-    return row

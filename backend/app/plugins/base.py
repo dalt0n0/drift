@@ -10,10 +10,12 @@ from typing import Any
 
 import structlog
 
+from app.config import get_settings
 from app.plugins.manifest import PluginManifest
 from app.plugins.rate_limiter import RateLimiter
 from app.plugins.scope_guard import scope_guard
 from app.plugins.tool_runner import ToolResult, ToolRunner
+from app.services import storage
 
 logger = structlog.get_logger(__name__)
 
@@ -114,7 +116,6 @@ class BasePlugin(ABC):
                 })
 
             # Execute — route through tools container if configured
-            from app.config import get_settings
             tools_container = get_settings().TOOLS_CONTAINER
 
             runner = ToolRunner(
@@ -220,33 +221,11 @@ class BasePlugin(ABC):
 
     async def _store_artifact(self, path: str, lines: list[str]) -> None:
         """Store JSONL artifact to MinIO."""
-        content = "\n".join(lines) + "\n"
+        data = ("\n".join(lines) + "\n").encode("utf-8")
         try:
-            from app.config import get_settings
-            from minio import Minio
-            from io import BytesIO
-
-            settings = get_settings()
-            client = Minio(
-                settings.MINIO_ENDPOINT,
-                access_key=settings.MINIO_ROOT_USER,
-                secret_key=settings.MINIO_ROOT_PASSWORD,
-                secure=settings.MINIO_SECURE,
+            await storage.put(
+                get_settings().MINIO_BUCKET_ARTIFACTS, path, data, "application/x-ndjson"
             )
-
-            bucket = settings.MINIO_BUCKET_ARTIFACTS
-            if not client.bucket_exists(bucket):
-                client.make_bucket(bucket)
-
-            data = content.encode("utf-8")
-            client.put_object(
-                bucket,
-                path,
-                BytesIO(data),
-                length=len(data),
-                content_type="application/x-ndjson",
-            )
-            logger.info("plugin.artifact_stored", path=path, size=len(data))
-        except Exception as e:
+        except storage.StorageError as e:
             # Don't fail the run if artifact storage fails
             logger.warning("plugin.artifact_store_error", path=path, error=str(e))

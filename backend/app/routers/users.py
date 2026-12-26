@@ -7,9 +7,11 @@ from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.core import audit as audit_svc
+from app.core.access import problem
 from app.core.deps import CurrentUser, DB, SignedInUser
 from app.core.permissions import Role, require_role
 from app.core.security import hash_password
+from app.models.engagement import Engagement
 from app.models.user import User
 from app.schemas.user import UserResponse, UserUpdateRequest, AdminUserUpdateRequest, UserCreateRequest
 
@@ -19,7 +21,7 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 @router.get("/", response_model=list[UserResponse])
 async def list_users(current_user: CurrentUser, db: DB):
-    require_role(current_user.role, Role.viewer)
+    require_role(current_user.role, Role.tester)
     result = await db.execute(select(User).order_by(User.created_at.desc()))
     return result.scalars().all()
 
@@ -134,6 +136,12 @@ async def delete_user(user_id: uuid.UUID, request: Request, current_user: Curren
         raise HTTPException(status_code=404, detail="User not found")
     if str(user.id) == str(current_user.id):
         raise HTTPException(status_code=400, detail="Cannot delete your own account")
+    if await db.scalar(select(Engagement.id).where(Engagement.owner_id == user_id).limit(1)):
+        raise problem(
+            status.HTTP_409_CONFLICT,
+            "Owns Engagements",
+            "This user owns engagements. Deactivate the account instead.",
+        )
     await db.delete(user)
     await audit_svc.log(
         db, action="user.delete", actor_id=current_user.id,

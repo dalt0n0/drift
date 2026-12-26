@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.models.finding import FindingSeverity, FindingStatus
+
 
 # ---------------------------------------------------------------------------
 # Finding
@@ -15,7 +17,7 @@ from pydantic import BaseModel, Field
 class FindingCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=512)
     description: str = Field(default="")
-    severity: str = Field(default="info", pattern="^(critical|high|medium|low|info)$")
+    severity: FindingSeverity = FindingSeverity.info
     cvss_score: float | None = Field(default=None, ge=0, le=10)
     cvss_vector: str | None = None
     epss_score: float | None = Field(default=None, ge=0, le=1)
@@ -29,15 +31,14 @@ class FindingCreateRequest(BaseModel):
     notes: str | None = None
     run_id: uuid.UUID | None = None
 
+    model_config = {"use_enum_values": True, "validate_default": True}
+
 
 class FindingUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=512)
     description: str | None = None
-    severity: str | None = Field(default=None, pattern="^(critical|high|medium|low|info)$")
-    status: str | None = Field(
-        default=None,
-        pattern="^(suggested|open|confirmed|false_positive|remediated|accepted_risk)$",
-    )
+    severity: FindingSeverity | None = None
+    status: FindingStatus | None = None
     cvss_score: float | None = Field(default=None, ge=0, le=10)
     cvss_vector: str | None = None
     epss_score: float | None = Field(default=None, ge=0, le=1)
@@ -49,6 +50,8 @@ class FindingUpdateRequest(BaseModel):
     evidence: dict[str, Any] | None = None
     notes: str | None = None
 
+    model_config = {"use_enum_values": True}
+
 
 class FindingResponse(BaseModel):
     id: uuid.UUID
@@ -56,7 +59,7 @@ class FindingResponse(BaseModel):
     run_id: uuid.UUID | None
     title: str
     description: str
-    severity: str
+    severity: FindingSeverity
     cvss_score: float | None
     cvss_vector: str | None
     epss_score: float | None
@@ -66,15 +69,14 @@ class FindingResponse(BaseModel):
     attack_technique_ids: list[str]
     affected_target: str
     evidence: dict[str, Any]
-    status: str
+    status: FindingStatus
     discovered_by: str
     deduplicated_from: list[uuid.UUID]
     notes: str | None
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
 
 class FindingListResponse(BaseModel):

@@ -70,6 +70,15 @@ def _make_playwright_mock():
     return playwright, page, browser
 
 
+@pytest.fixture(autouse=True)
+def fake_playwright(monkeypatch):
+    """Playwright is an optional dependency, imported when a screenshot is taken."""
+    package, api = types.ModuleType("playwright"), types.ModuleType("playwright.async_api")
+    package.async_api, api.async_playwright = api, None
+    monkeypatch.setitem(sys.modules, "playwright", package)
+    monkeypatch.setitem(sys.modules, "playwright.async_api", api)
+
+
 # ---------------------------------------------------------------------------
 # capture_screenshot
 # ---------------------------------------------------------------------------
@@ -89,7 +98,7 @@ class TestCaptureScreenshot:
         async def run():
             with patch("app.plugins.evidence.screenshot._store_screenshot", new=AsyncMock()):
                 with patch(
-                    "app.plugins.evidence.screenshot.async_playwright",
+                    "playwright.async_api.async_playwright",
                     return_value=playwright_mock,
                 ):
                     return await capture_screenshot(
@@ -109,7 +118,7 @@ class TestCaptureScreenshot:
         async def run():
             with patch("app.plugins.evidence.screenshot._store_screenshot", new=AsyncMock()):
                 with patch(
-                    "app.plugins.evidence.screenshot.async_playwright",
+                    "playwright.async_api.async_playwright",
                     return_value=playwright_mock,
                 ):
                     return await capture_screenshot(
@@ -130,7 +139,7 @@ class TestCaptureScreenshot:
         async def run():
             with patch("app.plugins.evidence.screenshot._store_screenshot", new=AsyncMock()):
                 with patch(
-                    "app.plugins.evidence.screenshot.async_playwright",
+                    "playwright.async_api.async_playwright",
                     return_value=playwright_mock,
                 ):
                     return await capture_screenshot(
@@ -147,7 +156,7 @@ class TestCaptureScreenshot:
         async def run():
             with patch("app.plugins.evidence.screenshot._store_screenshot", new=AsyncMock()):
                 with patch(
-                    "app.plugins.evidence.screenshot.async_playwright",
+                    "playwright.async_api.async_playwright",
                     return_value=playwright_mock,
                 ):
                     return await capture_screenshot(
