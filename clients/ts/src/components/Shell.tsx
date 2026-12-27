@@ -1,387 +1,90 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { getEngagements, getMe, logout } from '../api'
+import { clearToken } from '../api/session'
+import { atLeast, ROLE_LABELS } from '../lib/access'
 import { Ic } from './Icon'
-import { Avatar, IconButton } from './primitives'
-import type { Engagement, Organization, User } from '../types'
+import { IconButton, Pending } from './ui'
 
-// ── Sidebar ───────────────────────────────────────────────────────────
-const navMain = [
-  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', count: null as null | number, warn: false },
-  { id: 'targets',   label: 'Targets',   icon: 'target',    count: null, warn: false },
-  { id: 'findings',  label: 'Findings',  icon: 'bug',       count: null, warn: true },
-  { id: 'runs',      label: 'Scan runs', icon: 'terminal',  count: null, warn: false },
-  { id: 'report',    label: 'Report',    icon: 'report',    count: null, warn: false },
-]
-const navWorkspace = [
-  { id: 'audit',    label: 'Audit log',      icon: 'shield' },
-  { id: 'settings', label: 'Settings',       icon: 'settings' },
-]
+const Mark = () => (
+  <span className="brand-mark"><Ic name="shield" size={14} /></span>
+)
 
-function NavItem({ item, active, onClick, findingsCount }: {
-  item: typeof navMain[0]; active: boolean; onClick: () => void; findingsCount?: number
-}) {
-  const [hover, setHover] = useState(false)
-  const count = item.id === 'findings' ? findingsCount : item.count
-  return (
-    <button
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 10,
-        width: '100%', padding: '6px 10px', borderRadius: 6,
-        background: active ? 'var(--bg-3)' : hover ? 'rgba(255,255,255,0.03)' : 'transparent',
-        color: active ? 'var(--text)' : 'var(--text-2)',
-        fontSize: 13, fontWeight: active ? 500 : 400,
-        position: 'relative', textAlign: 'left',
-      }}
-    >
-      {active && <div style={{ position: 'absolute', left: -10, top: 6, bottom: 6, width: 2, background: 'var(--accent)', borderRadius: 2 }} />}
-      <Ic name={item.icon} size={15} />
-      <span style={{ flex: 1 }}>{item.label}</span>
-      {count != null && count > 0 && (
-        <span style={{
-          fontSize: 10.5, fontFamily: 'var(--mono)', padding: '0 5px', height: 15, lineHeight: '15px',
-          borderRadius: 3,
-          background: item.warn ? 'rgba(255,136,71,0.14)' : 'var(--bg-3)',
-          color: item.warn ? 'var(--high)' : 'var(--text-3)',
-          border: `1px solid ${item.warn ? 'rgba(255,136,71,0.28)' : 'var(--line)'}`,
-        }}>{count}</span>
-      )}
-    </button>
-  )
-}
+export default function Shell() {
+  const [open, setOpen] = useState(false)
+  const location = useLocation()
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  const engagementId = useMatch('/e/:id/*')?.params.id
+  const me = useQuery({ queryKey: ['me'], queryFn: getMe })
+  const user = me.data
+  const staff = !!user && atLeast(user, 'viewer')
+  const engagements = useQuery({ queryKey: ['engagements'], queryFn: getEngagements, enabled: staff })
 
-interface SidebarProps {
-  current: string
-  onNav: (id: string) => void
-  engagement: Engagement | null
-  engagements: Engagement[]
-  onSwitchEngagement: (id: string) => void
-  organizations: Organization[]
-  selectedOrgId: string | null
-  onSelectOrg: (orgId: string | null) => void
-  user: User | null
-  findingsCount: number
-  onSignOut: () => void
-}
+  useEffect(() => setOpen(false), [location.pathname])
 
-export function Sidebar({ current, onNav, engagement, engagements, onSwitchEngagement, organizations, selectedOrgId, onSelectOrg, user, findingsCount, onSignOut }: SidebarProps) {
-  const [orgOpen, setOrgOpen] = useState(false)
-  const [engOpen, setEngOpen] = useState(false)
-  const [userMenuOpen, setUserMenuOpen] = useState(false)
-  const userMenuRef = useRef<HTMLDivElement>(null)
+  if (!user) return <Pending query={me} />
 
-  useEffect(() => {
-    if (!userMenuOpen) return
-    const onDocClick = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
-  }, [userMenuOpen])
+  const signOut = async () => {
+    await logout().catch(() => undefined) // the session may be over already
+    clearToken()
+    client.clear()
+    navigate('/login', { replace: true })
+  }
 
-  const selectedOrg = organizations.find(o => o.id === selectedOrgId) || null
-  const orgInitials = selectedOrg?.name?.slice(0, 2).toUpperCase() || 'AL'
-  const engInitials = engagement?.title?.slice(0, 2).toUpperCase() || '??'
+  const links = engagementId && staff ? [
+    ['', 'Overview', 'dashboard'],
+    ['scans', 'Scans', 'activity'],
+    ['findings', 'Findings', 'bug'],
+    ['assets', 'Assets', 'globe'],
+    ['report', 'Report', 'report'],
+    ...(atLeast(user, 'tester') ? [['vault', 'Vault', 'key']] : []),
+  ] : []
 
   return (
-    <aside style={{
-      width: 232, flexShrink: 0,
-      background: 'var(--bg-1)',
-      borderRight: '1px solid var(--line)',
-      display: 'flex', flexDirection: 'column',
-      height: '100vh', position: 'sticky', top: 0,
-      overflow: 'hidden',
-    }}>
-      {/* Brand */}
-      <div style={{ padding: '14px 14px 8px', display: 'flex', alignItems: 'center', gap: 9 }}>
-        <div style={{
-          width: 22, height: 22, borderRadius: 5,
-          background: 'linear-gradient(135deg, var(--accent), #ff7a00)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.2)',
-        }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2 L20 6 V12 C20 17 16 21 12 22 C8 21 4 17 4 12 V6 Z" stroke="#1a1300" strokeWidth="2.2" strokeLinejoin="round" />
-            <path d="M9 12 L11 14 L15 10" stroke="#1a1300" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </div>
-        <div style={{ lineHeight: 1.1 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Drift</div>
-          <div style={{ fontSize: 10.5, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>pentest · self-hosted</div>
-        </div>
-      </div>
-
-      {/* Organization switcher */}
-      <div style={{ padding: '10px 10px 0', position: 'relative' }}>
-        <button
-          onClick={() => { setOrgOpen(!orgOpen); setEngOpen(false) }}
-          style={{
-            width: '100%', textAlign: 'left', padding: '8px 10px',
-            background: 'var(--bg-2)', border: '1px solid var(--line)',
-            borderRadius: 8, display: 'flex', alignItems: 'center', gap: 9,
-          }}
-        >
-          <div style={{
-            width: 22, height: 22, borderRadius: 5,
-            background: 'var(--accent-bg)', color: 'var(--accent)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 600,
-            border: '1px solid var(--accent-line)',
-          }}>{orgInitials}</div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12.5, color: 'var(--text)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {selectedOrg?.name || 'All organizations'}
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>organization</div>
-          </div>
-          <Ic name="chevDown" size={13} />
-        </button>
-
-        {orgOpen && (
-          <div style={{
-            position: 'absolute', top: '100%', left: 10, right: 10, zIndex: 50,
-            background: 'var(--bg-1)', border: '1px solid var(--line-2)',
-            borderRadius: 8, boxShadow: 'var(--shadow-lg)', overflow: 'hidden',
-            marginTop: 4,
-          }}>
-            <button onClick={() => { onSelectOrg(null); setOrgOpen(false) }} style={{
-              width: '100%', textAlign: 'left', padding: '9px 12px',
-              display: 'flex', alignItems: 'center', gap: 8,
-              borderBottom: '1px solid var(--line)',
-            }} className="hover-row">
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 500 }}>All organizations</div>
-              </div>
-              {!selectedOrgId && <Ic name="check" size={13} style={{ color: 'var(--accent)' }} />}
-            </button>
-            {organizations.map(o => (
-              <button key={o.id} onClick={() => { onSelectOrg(o.id); setOrgOpen(false) }} style={{
-                width: '100%', textAlign: 'left', padding: '9px 12px',
-                display: 'flex', alignItems: 'center', gap: 8,
-                borderBottom: '1px solid var(--line)',
-              }} className="hover-row">
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.name}</div>
-                </div>
-                {o.id === selectedOrgId && <Ic name="check" size={13} style={{ color: 'var(--accent)' }} />}
-              </button>
-            ))}
-          </div>
+    <div className="shell">
+      <header className="topbar">
+        <Link to="/" className="brand"><Mark />Drift</Link>
+        <IconButton icon="grid" label="Menu" aria-expanded={open} onClick={() => setOpen(!open)} />
+      </header>
+      <aside className={open ? 'sidebar open' : 'sidebar'}>
+        <Link to="/" className="brand"><Mark />Drift</Link>
+        <nav className="nav" aria-label="Main">
+          <NavLink to="/" end><Ic name="folder" size={15} />{staff ? 'Engagements' : 'Reports'}</NavLink>
+          {atLeast(user, 'tester') && <NavLink to="/clients"><Ic name="book" size={15} />Clients</NavLink>}
+          {atLeast(user, 'admin') && <NavLink to="/users"><Ic name="users" size={15} />Users</NavLink>}
+          {atLeast(user, 'admin') && <NavLink to="/audit"><Ic name="shield" size={15} />Audit log</NavLink>}
+        </nav>
+        {links.length > 0 && (
+          <>
+            <select
+              className="input" aria-label="Engagement" value={engagementId}
+              onChange={event => navigate(`/e/${event.target.value}`)}
+            >
+              {!engagements.data?.some(e => e.id === engagementId) && <option value={engagementId}>…</option>}
+              {engagements.data?.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
+            </select>
+            <nav className="nav" aria-label="Engagement">
+              {links.map(([path, name, icon]) => (
+                <NavLink key={path} to={`/e/${engagementId}${path && `/${path}`}`} end={!path}>
+                  <Ic name={icon} size={15} />{name}
+                </NavLink>
+              ))}
+            </nav>
+          </>
         )}
-      </div>
-
-      {/* Engagement switcher */}
-      <div style={{ padding: '6px 10px 0', position: 'relative' }}>
-        <button
-          onClick={() => { setEngOpen(!engOpen); setOrgOpen(false) }}
-          style={{
-            width: '100%', textAlign: 'left', padding: '7px 10px',
-            background: 'transparent', border: '1px solid var(--line)',
-            borderRadius: 7, display: 'flex', alignItems: 'center', gap: 9,
-          }}
-        >
-          <div style={{
-            width: 20, height: 20, borderRadius: 4,
-            background: 'var(--bg-3)', color: 'var(--text-2)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontFamily: 'var(--mono)', fontSize: 9, fontWeight: 600,
-          }}>{engInitials}</div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12, color: 'var(--text-2)', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {engagement?.title || 'No engagement'}
-            </div>
-            <div style={{ fontSize: 10, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>
-              {engagement?.status || '—'}
-            </div>
-          </div>
-          <Ic name="chevDown" size={12} />
-        </button>
-
-        {engOpen && (
-          <div style={{
-            position: 'absolute', top: '100%', left: 10, right: 10, zIndex: 50,
-            background: 'var(--bg-1)', border: '1px solid var(--line-2)',
-            borderRadius: 8, boxShadow: 'var(--shadow-lg)', overflow: 'hidden',
-            marginTop: 4,
-          }}>
-            {engagements.map(e => (
-              <button key={e.id} onClick={() => { onSwitchEngagement(e.id); setEngOpen(false) }} style={{
-                width: '100%', textAlign: 'left', padding: '9px 12px',
-                display: 'flex', alignItems: 'center', gap: 8,
-                borderBottom: '1px solid var(--line)',
-              }} className="hover-row">
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {e.title}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>{e.status}</div>
-                </div>
-                {e.id === engagement?.id && <Ic name="check" size={13} style={{ color: 'var(--accent)' }} />}
-              </button>
-            ))}
-            <button onClick={() => { onNav('new-engagement'); setEngOpen(false) }} style={{
-              width: '100%', textAlign: 'left', padding: '9px 12px',
-              display: 'flex', alignItems: 'center', gap: 8,
-              color: 'var(--accent)', fontSize: 12.5,
-            }} className="hover-row">
-              <Ic name="plus" size={13} /> New engagement
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Main nav */}
-      <div style={{ padding: '14px 10px 4px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {navMain.map(n => (
-          <NavItem key={n.id} item={n} active={current === n.id} onClick={() => onNav(n.id)} findingsCount={findingsCount} />
-        ))}
-      </div>
-
-      <div style={{ padding: '14px 18px 6px', fontSize: 10.5, color: 'var(--text-3)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-        Workspace
-      </div>
-      <div style={{ padding: '0 10px', display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {navWorkspace.map(n => (
-          <NavItem key={n.id} item={{ ...n, count: null, warn: false }} active={current === n.id} onClick={() => onNav(n.id)} />
-        ))}
-      </div>
-
-      <div style={{ flex: 1 }} />
-
-      {/* User */}
-      <div ref={userMenuRef} style={{ padding: '10px 12px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 9, position: 'relative' }}>
-        <Avatar id={user?.username || 'U'} size={26} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 12.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {user?.full_name || user?.username || 'User'}
-          </div>
-          <div style={{ fontSize: 10.5, color: 'var(--text-3)', fontFamily: 'var(--mono)' }}>
-            {user?.role || '—'}
-          </div>
+        <div className="row" style={{ marginTop: 'auto', flexWrap: 'nowrap' }}>
+          <nav className="nav" aria-label="Account" style={{ flex: 1, minWidth: 0 }}>
+            <NavLink to="/account">
+              <Ic name="user" size={15} />
+              <span>{user.full_name || user.username}<br /><span className="muted small">{ROLE_LABELS[user.role]}</span></span>
+            </NavLink>
+          </nav>
+          <IconButton icon="logout" label="Sign out" onClick={signOut} />
         </div>
-        <IconButton icon={<Ic name="moreV" size={14} />} size={22} onClick={() => setUserMenuOpen(o => !o)} active={userMenuOpen} />
-        {userMenuOpen && (
-          <div style={{
-            position: 'absolute', bottom: 'calc(100% - 4px)', right: 10, zIndex: 60,
-            background: 'var(--bg-1)', border: '1px solid var(--line-2)',
-            borderRadius: 8, boxShadow: 'var(--shadow-lg)', overflow: 'hidden',
-            minWidth: 168,
-          }}>
-            <button onClick={() => { setUserMenuOpen(false); onNav('settings') }} style={{
-              width: '100%', textAlign: 'left', padding: '9px 12px',
-              display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text)',
-            }} className="hover-row">
-              <Ic name="settings" size={13} /> Settings
-            </button>
-            <button onClick={() => { setUserMenuOpen(false); onNav('change-password') }} style={{
-              width: '100%', textAlign: 'left', padding: '9px 12px',
-              display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--text)',
-              borderTop: '1px solid var(--line)',
-            }} className="hover-row">
-              <Ic name="key" size={13} /> Change password
-            </button>
-            <button onClick={() => { setUserMenuOpen(false); onSignOut() }} style={{
-              width: '100%', textAlign: 'left', padding: '9px 12px',
-              display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#ff8a99',
-              borderTop: '1px solid var(--line)',
-            }} className="hover-row">
-              <Ic name="logout" size={13} /> Sign out
-            </button>
-          </div>
-        )}
-      </div>
-    </aside>
-  )
-}
-
-// ── Topbar ────────────────────────────────────────────────────────────
-interface TopbarProps {
-  breadcrumbs: string[]
-  right?: ReactNode
-}
-
-export function Topbar({ breadcrumbs, right }: TopbarProps) {
-  return (
-    <div style={{
-      height: 46, flexShrink: 0,
-      background: 'var(--bg)',
-      borderBottom: '1px solid var(--line)',
-      display: 'flex', alignItems: 'center', padding: '0 18px', gap: 14,
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-        {breadcrumbs.map((b, i) => (
-          <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {i > 0 && <span style={{ color: 'var(--text-4)' }}>/</span>}
-            <span style={{ color: i === breadcrumbs.length - 1 ? 'var(--text)' : 'var(--text-3)', fontSize: 13, fontWeight: i === breadcrumbs.length - 1 ? 500 : 400 }}>
-              {b}
-            </span>
-          </span>
-        ))}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        {right}
-      </div>
-    </div>
-  )
-}
-
-// ── Shell composite ───────────────────────────────────────────────────
-type Screen = 'dashboard' | 'targets' | 'findings' | 'runs' | 'report' | 'audit' | 'settings'
-
-const BREADCRUMBS: Record<Screen, string[]> = {
-  dashboard: ['Drift', 'Dashboard'],
-  targets: ['Drift', 'Targets & Scope'],
-  findings: ['Drift', 'Findings'],
-  runs: ['Drift', 'Scan runs'],
-  report: ['Drift', 'Report'],
-  audit: ['Drift', 'Audit log'],
-  settings: ['Drift', 'Settings'],
-}
-
-interface ShellProps {
-  user: User | null
-  engagements: Engagement[]
-  allEngagements?: Engagement[]
-  organizations: Organization[]
-  selectedOrgId: string | null
-  onSelectOrg: (orgId: string | null) => void
-  selectedEngagement: Engagement | null
-  onSelectEngagement: (e: Engagement) => void
-  screen: Screen
-  onNav: (s: string) => void
-  onSignOut: () => void
-  children: ReactNode
-  findingsCount?: number
-}
-
-export function Shell({ user, engagements, organizations, selectedOrgId, onSelectOrg, selectedEngagement, onSelectEngagement, screen, onNav, onSignOut, children, findingsCount = 0 }: ShellProps) {
-  return (
-    <div style={{ display: 'flex', height: '100vh', overflow: 'hidden' }}>
-      <Sidebar
-        current={screen}
-        onNav={(id) => onNav(id as Screen)}
-        engagement={selectedEngagement}
-        engagements={engagements}
-        onSwitchEngagement={id => {
-          const e = engagements.find(e => e.id === id)
-          if (e) onSelectEngagement(e)
-        }}
-        organizations={organizations}
-        selectedOrgId={selectedOrgId}
-        onSelectOrg={onSelectOrg}
-        user={user}
-        findingsCount={findingsCount}
-        onSignOut={onSignOut}
-      />
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden' }}>
-        <Topbar breadcrumbs={BREADCRUMBS[screen] || ['Drift']} />
-        <div style={{ flex: 1, overflow: 'auto' }}>
-          {children}
-        </div>
-      </div>
+      </aside>
+      <main className="content"><Outlet context={{ user }} /></main>
     </div>
   )
 }

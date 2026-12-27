@@ -45,3 +45,7 @@ clients/ts/dist/
 
 # Helm
 deploy/helm/charts/
+
+# Browser tests
+test-results/
+playwright-report/
