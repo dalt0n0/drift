@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import tempfile
 from collections.abc import AsyncGenerator
@@ -26,6 +27,7 @@ if not TEST_DB_URL or "test" not in (make_url(TEST_DB_URL).database or ""):
 # Must be set before the app is imported.
 os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["AUDIT_LOG_PATH"] = str(Path(tempfile.mkdtemp(prefix="drift-test-")) / "audit.jsonl")
+os.environ["VAULT_MASTER_KEY"] = base64.urlsafe_b64encode(os.urandom(32)).decode()
 os.environ.pop("ALLOW_RFC1918", None)
 
 from app.config import get_settings
