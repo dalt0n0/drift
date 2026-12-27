@@ -1,4 +1,5 @@
 """OWASP ZAP: headless web application scanner."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,8 @@ class ZAPPlugin(BasePlugin):
         rate_limit=1,
         timeout_seconds=1800,
         safe_mode_allowed=False,
+        target_form="url",
+        experimental=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -28,24 +31,18 @@ class ZAPPlugin(BasePlugin):
         target = targets[0] if targets else ""
         # Use ZAP baseline scan (passive) or full scan (active) depending on mode
         active = inputs.get("active_scan", False)
-        report_path = inputs.get("report_path", "/tmp/zap_report.json")
-
-        if active:
-            # Full active scan
-            return [
-                "zap-full-scan.py",
-                "-t", target,
-                "-J", report_path,
-                "-I",  # ignore rules failures
-            ]
-        else:
-            # Baseline passive scan
-            return [
-                "zap-baseline.py",
-                "-t", target,
-                "-J", report_path,
-                "-I",
-            ]
+        script = "zap-full-scan.py" if active else "zap-baseline.py"
+        # ZAP only writes its report to a file, so print that file as the last line.
+        # The target is passed as an argument, never as part of the script.
+        return [
+            "sh",
+            "-c",
+            'f=$(mktemp) && "$1" -t "$2" -J "$f" -I; r=$?; '
+            'tr -d "\\n" < "$f"; echo; rm -f "$f"; exit $r',
+            "zap",
+            script,
+            target,
+        ]
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
@@ -64,24 +61,26 @@ class ZAPPlugin(BasePlugin):
                         for alert in site.get("alerts", []):
                             risk = alert.get("riskcode", "0")
                             risk_map = {"3": "high", "2": "medium", "1": "low", "0": "info"}
-                            findings.append({
-                                "name": alert.get("name", ""),
-                                "severity": risk_map.get(str(risk), "info"),
-                                "risk_code": risk,
-                                "confidence": alert.get("confidence", ""),
-                                "description": alert.get("desc", ""),
-                                "solution": alert.get("solution", ""),
-                                "reference": alert.get("reference", ""),
-                                "alert_ref": alert.get("alertRef", ""),
-                                "instances": [
-                                    {
-                                        "uri": inst.get("uri", ""),
-                                        "method": inst.get("method", ""),
-                                        "evidence": inst.get("evidence", ""),
-                                    }
-                                    for inst in alert.get("instances", [])
-                                ],
-                            })
+                            findings.append(
+                                {
+                                    "name": alert.get("name", ""),
+                                    "severity": risk_map.get(str(risk), "info"),
+                                    "risk_code": risk,
+                                    "confidence": alert.get("confidence", ""),
+                                    "description": alert.get("desc", ""),
+                                    "solution": alert.get("solution", ""),
+                                    "reference": alert.get("reference", ""),
+                                    "alert_ref": alert.get("alertRef", ""),
+                                    "instances": [
+                                        {
+                                            "uri": inst.get("uri", ""),
+                                            "method": inst.get("method", ""),
+                                            "evidence": inst.get("evidence", ""),
+                                        }
+                                        for inst in alert.get("instances", [])
+                                    ],
+                                }
+                            )
             except (json.JSONDecodeError, KeyError):
                 continue
 

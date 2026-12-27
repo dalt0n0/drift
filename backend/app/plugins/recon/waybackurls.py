@@ -1,4 +1,5 @@
 """Waybackurls: fetch URLs from the Wayback Machine."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -19,6 +20,7 @@ class WaybackurlsPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=180,
         safe_mode_allowed=True,
+        target_form="domain",
     )
 
     def build_command(self, inputs: dict) -> list[str]:

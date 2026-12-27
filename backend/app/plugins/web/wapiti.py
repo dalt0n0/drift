@@ -1,4 +1,5 @@
 """Wapiti: web application vulnerability scanner."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,8 @@ class WapitiPlugin(BasePlugin):
         rate_limit=1,
         timeout_seconds=900,
         safe_mode_allowed=False,
+        target_form="url",
+        experimental=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -28,9 +31,12 @@ class WapitiPlugin(BasePlugin):
         target = targets[0] if targets else ""
         return [
             "wapiti",
-            "-u", target,
-            "-f", "json",
-            "-o", "/dev/stdout",
+            "-u",
+            target,
+            "-f",
+            "json",
+            "-o",
+            "/dev/stdout",
             "--flush-session",
             "--no-bugreport",
         ]
@@ -46,16 +52,18 @@ class WapitiPlugin(BasePlugin):
             vulnerabilities = data.get("vulnerabilities", {})
             for vuln_type, vuln_list in vulnerabilities.items():
                 for v in vuln_list:
-                    findings.append({
-                        "name": vuln_type,
-                        "severity": _wapiti_level_to_severity(v.get("level", 1)),
-                        "path": v.get("path", ""),
-                        "parameter": v.get("parameter", ""),
-                        "info": v.get("info", ""),
-                        "http_request": v.get("http_request", ""),
-                        "curl_command": v.get("curl_command", ""),
-                        "wstg": v.get("wstg", []),
-                    })
+                    findings.append(
+                        {
+                            "name": vuln_type,
+                            "severity": _wapiti_level_to_severity(v.get("level", 1)),
+                            "path": v.get("path", ""),
+                            "parameter": v.get("parameter", ""),
+                            "info": v.get("info", ""),
+                            "http_request": v.get("http_request", ""),
+                            "curl_command": v.get("curl_command", ""),
+                            "wstg": v.get("wstg", []),
+                        }
+                    )
         except (json.JSONDecodeError, AttributeError):
             pass
 

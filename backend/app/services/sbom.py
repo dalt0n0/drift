@@ -1,10 +1,10 @@
 """SBOM service: builds CycloneDX 1.5 SBOM from installed packages."""
+
 from __future__ import annotations
 
 import importlib.metadata
-import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import structlog
@@ -29,29 +29,23 @@ def _get_installed_packages() -> list[dict]:
         version = meta.get("Version", "")
         if not name or not version:
             continue
-        license_expr = (
-            meta.get("License-Expression")
-            or meta.get("License")
-            or "NOASSERTION"
-        )
+        license_expr = meta.get("License-Expression") or meta.get("License") or "NOASSERTION"
         # Truncate very long license blobs (sometimes entire license text is embedded)
         if len(license_expr) > 128:
             license_expr = license_expr[:128].strip() + "..."
-        home_page = (
-            meta.get("Home-page")
-            or meta.get("Project-URL", "")
-            or ""
-        )
+        home_page = meta.get("Home-page") or meta.get("Project-URL", "") or ""
         # Project-URL can be "Source Code, https://..." — extract the URL
         if "," in home_page and not home_page.startswith("http"):
             home_page = home_page.split(",", 1)[1].strip()
-        packages.append({
-            "name": name,
-            "version": version,
-            "license": license_expr,
-            "purl": _purl(name, version),
-            "home_page": home_page,
-        })
+        packages.append(
+            {
+                "name": name,
+                "version": version,
+                "license": license_expr,
+                "purl": _purl(name, version),
+                "home_page": home_page,
+            }
+        )
     packages.sort(key=lambda p: p["name"].lower())
     return packages
 
@@ -78,13 +72,11 @@ def build_cyclonedx(engagement_id: str | None = None) -> dict:
         if pkg["license"] and pkg["license"] != "NOASSERTION":
             component["licenses"] = [{"license": {"name": pkg["license"]}}]
         if pkg["home_page"]:
-            component["externalReferences"] = [
-                {"type": "website", "url": pkg["home_page"]}
-            ]
+            component["externalReferences"] = [{"type": "website", "url": pkg["home_page"]}]
         components.append(component)
 
     metadata: dict[str, Any] = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "tools": [
             {
                 "vendor": "Drift",
@@ -109,9 +101,7 @@ def build_cyclonedx(engagement_id: str | None = None) -> dict:
         },
     }
     if engagement_id:
-        metadata["properties"] = [
-            {"name": "drift:engagement_id", "value": engagement_id}
-        ]
+        metadata["properties"] = [{"name": "drift:engagement_id", "value": engagement_id}]
 
     sbom = {
         "bomFormat": "CycloneDX",
@@ -137,7 +127,7 @@ def build_spdx(engagement_id: str | None = None) -> dict:
         SPDX 2.3 SBOM as a Python dict (JSON-serialisable).
     """
     packages = _get_installed_packages()
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
 
     spdx_packages: list[dict] = []
     relationships: list[dict] = []
@@ -167,11 +157,13 @@ def build_spdx(engagement_id: str | None = None) -> dict:
             spdx_pkg["licenseConcluded"] = "NOASSERTION"
             spdx_pkg["licenseDeclared"] = "NOASSERTION"
         spdx_packages.append(spdx_pkg)
-        relationships.append({
-            "spdxElementId": app_ref,
-            "relationshipType": "DEPENDS_ON",
-            "relatedSpdxElement": pkg_ref,
-        })
+        relationships.append(
+            {
+                "spdxElementId": app_ref,
+                "relationshipType": "DEPENDS_ON",
+                "relatedSpdxElement": pkg_ref,
+            }
+        )
 
     # The application package itself
     app_package: dict[str, Any] = {
@@ -212,7 +204,8 @@ def build_spdx(engagement_id: str | None = None) -> dict:
                 "relationshipType": "DESCRIBES",
                 "relatedSpdxElement": app_ref,
             }
-        ] + relationships,
+        ]
+        + relationships,
     }
 
     logger.info("sbom.spdx_generated", package_count=len(spdx_packages))

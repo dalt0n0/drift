@@ -1,4 +1,5 @@
 """gobuster: directory/file/DNS/vhost brute-forcer."""
+
 from __future__ import annotations
 
 import re
@@ -24,6 +25,7 @@ class GobusterPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=600,
         safe_mode_allowed=False,
+        target_form="url",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -34,10 +36,14 @@ class GobusterPlugin(BasePlugin):
         threads = inputs.get("threads", 10)
 
         cmd = [
-            "gobuster", mode,
-            "-u", target,
-            "-w", wordlist,
-            "-t", str(threads),
+            "gobuster",
+            mode,
+            "-u",
+            target,
+            "-w",
+            wordlist,
+            "-t",
+            str(threads),
             "--no-error",
             "-q",
         ]
@@ -61,12 +67,14 @@ class GobusterPlugin(BasePlugin):
                 size_match = re.search(r"\[Size:\s*(\d+)\]", line)
                 size = int(size_match.group(1)) if size_match else 0
                 target = inputs.get("targets", [""])[0]
-                findings.append({
-                    "path": path,
-                    "url": target.rstrip("/") + path,
-                    "status": status,
-                    "size": size,
-                })
+                findings.append(
+                    {
+                        "path": path,
+                        "url": target.rstrip("/") + path,
+                        "status": status,
+                        "size": size,
+                    }
+                )
             # DNS mode output: domain.com
             elif "." in line and not line.startswith("/"):
                 findings.append({"hostname": line, "status": 0, "size": 0})

@@ -21,23 +21,23 @@ We will respond within 72 hours and aim to patch within 14 days.
 
 ### Authorization
 - 5-tier RBAC: admin > lead > tester > viewer > client_readonly
-- Every endpoint declares minimum role
+- Every endpoint declares minimum role; people only reach engagements they own or were added to
 - Users cannot escalate their own role
 
 ### Brute Force Protection
 - 5 failed attempts per username+IP in 15 minutes → lockout
 - Same error message for unknown user vs wrong password (no enumeration)
-- nginx rate limiting: 100r/min general, 10r/min auth endpoints
+- Rate limits per address: 300 requests a minute per endpoint, 10 for login
 
 ### Audit Log
 - Hash-chained (SHA-256 of previous entry's canonical JSON)
-- Append-only PostgreSQL table
-- Mirrored JSONL to disk + MinIO archival
+- The app never changes or deletes entries
+- Mirrored as JSONL on disk
 - Sensitive fields (passwords, tokens, secrets) always redacted
-- Daily integrity verification job
+- Checked daily by the worker
 
 ### Transport Security
-- TLS 1.2/1.3 only (nginx)
+- TLS is up to your reverse proxy
 - HSTS (1 year, includeSubDomains, preload) in production
 - X-Frame-Options: DENY
 - Content-Security-Policy
@@ -45,8 +45,8 @@ We will respond within 72 hours and aim to patch within 14 days.
 
 ### Secrets Management
 - All secrets via environment variables
-- VAULT_MASTER_KEY for AES-256-GCM field encryption (MFA secrets)
-- Never logged, never in responses
+- VAULT_MASTER_KEY for AES-256-GCM field encryption (MFA secrets, stored credentials, passwords given to scans)
+- Never logged. Stored credentials are shown to testers on request only, which is audited
 
 ### Container Security
 - Non-root user (drift, uid 1000)

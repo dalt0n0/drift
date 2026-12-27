@@ -1,4 +1,5 @@
 """Schemas for findings and reports."""
+
 from __future__ import annotations
 
 import uuid
@@ -7,15 +8,17 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.models.finding import FindingSeverity, FindingStatus
 
 # ---------------------------------------------------------------------------
 # Finding
 # ---------------------------------------------------------------------------
 
+
 class FindingCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=512)
     description: str = Field(default="")
-    severity: str = Field(default="info", pattern="^(critical|high|medium|low|info)$")
+    severity: FindingSeverity = FindingSeverity.info
     cvss_score: float | None = Field(default=None, ge=0, le=10)
     cvss_vector: str | None = None
     epss_score: float | None = Field(default=None, ge=0, le=1)
@@ -27,17 +30,21 @@ class FindingCreateRequest(BaseModel):
     evidence: dict[str, Any] = Field(default_factory=dict)
     discovered_by: str = Field(default="", max_length=128)
     notes: str | None = None
+    category: str | None = Field(default=None, max_length=64)
+    cwe: str | None = Field(default=None, pattern=r"^CWE-\d{1,5}$")
+    remediation: str | None = None
+    assignee_id: uuid.UUID | None = None
+    tags: list[str] = Field(default_factory=list, max_length=20)
     run_id: uuid.UUID | None = None
+
+    model_config = {"use_enum_values": True, "validate_default": True}
 
 
 class FindingUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=512)
     description: str | None = None
-    severity: str | None = Field(default=None, pattern="^(critical|high|medium|low|info)$")
-    status: str | None = Field(
-        default=None,
-        pattern="^(suggested|open|confirmed|false_positive|remediated|accepted_risk)$",
-    )
+    severity: FindingSeverity | None = None
+    status: FindingStatus | None = None
     cvss_score: float | None = Field(default=None, ge=0, le=10)
     cvss_vector: str | None = None
     epss_score: float | None = Field(default=None, ge=0, le=1)
@@ -48,6 +55,13 @@ class FindingUpdateRequest(BaseModel):
     affected_target: str | None = Field(default=None, max_length=512)
     evidence: dict[str, Any] | None = None
     notes: str | None = None
+    category: str | None = Field(default=None, max_length=64)
+    cwe: str | None = Field(default=None, pattern=r"^CWE-\d{1,5}$")
+    remediation: str | None = None
+    assignee_id: uuid.UUID | None = None
+    tags: list[str] | None = Field(default=None, max_length=20)
+
+    model_config = {"use_enum_values": True}
 
 
 class FindingResponse(BaseModel):
@@ -56,7 +70,7 @@ class FindingResponse(BaseModel):
     run_id: uuid.UUID | None
     title: str
     description: str
-    severity: str
+    severity: FindingSeverity
     cvss_score: float | None
     cvss_vector: str | None
     epss_score: float | None
@@ -66,15 +80,37 @@ class FindingResponse(BaseModel):
     attack_technique_ids: list[str]
     affected_target: str
     evidence: dict[str, Any]
-    status: str
+    status: FindingStatus
     discovered_by: str
     deduplicated_from: list[uuid.UUID]
     notes: str | None
+    category: str | None
+    cwe: str | None
+    remediation: str | None
+    tags: list[str]
+    assignee_id: uuid.UUID | None
+    times_seen: int
+    last_seen_at: datetime | None
+    retests: list[dict[str, Any]]
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
+
+
+class FindingBulkRequest(BaseModel):
+    """Change several findings at once. Fields left out stay as they are."""
+
+    ids: list[uuid.UUID] = Field(..., min_length=1, max_length=200)
+    status: FindingStatus | None = None
+    severity: FindingSeverity | None = None
+    assignee_id: uuid.UUID | None = None
+
+    model_config = {"use_enum_values": True}
+
+
+class FindingMergeRequest(BaseModel):
+    duplicate_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=100)
 
 
 class FindingListResponse(BaseModel):
@@ -83,11 +119,13 @@ class FindingListResponse(BaseModel):
     page: int
     pages: int
     by_severity: dict[str, int]
+    by_status: dict[str, int]
 
 
 # ---------------------------------------------------------------------------
 # CVE enrichment
 # ---------------------------------------------------------------------------
+
 
 class CVEEnrichRequest(BaseModel):
     cve_ids: list[str] = Field(..., min_length=1, max_length=20)
@@ -101,6 +139,7 @@ class CVEEnrichResponse(BaseModel):
 # CVSS calculation
 # ---------------------------------------------------------------------------
 
+
 class CVSSCalculateRequest(BaseModel):
     vector: str = Field(..., description="CVSS 3.1 vector string")
 
@@ -112,20 +151,3 @@ class CVSSCalculateResponse(BaseModel):
     iss: float
     impact: float
     exploitability: float
-
-
-# ---------------------------------------------------------------------------
-# Reports
-# ---------------------------------------------------------------------------
-
-class ReportRequest(BaseModel):
-    format: str = Field(
-        default="pdf",
-        pattern="^(pdf|html|json|csv|sarif)$",
-        description="Output format",
-    )
-    report_type: str = Field(
-        default="technical",
-        pattern="^(executive|technical|client)$",
-        description="Report type",
-    )

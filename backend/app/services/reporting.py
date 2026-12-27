@@ -1,17 +1,20 @@
 """Reporting service: generates PDF, HTML, JSON, SARIF, and CSV reports."""
+
 from __future__ import annotations
 
 import csv
 import io
 import json
-import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import structlog
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import Environment, FileSystemLoader
+
+from app.config import get_settings
+from app.services import storage
 
 logger = structlog.get_logger(__name__)
 
@@ -25,12 +28,16 @@ _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 def _jinja_env() -> Environment:
     return Environment(
         loader=FileSystemLoader(str(_TEMPLATES_DIR)),
-        autoescape=select_autoescape(["html", "xml"]),
+        # select_autoescape goes by file extension and would skip "*.html.jinja2"
+        autoescape=True,
     )
 
 
 def _remediation_text(finding: Any) -> str:
-    """Return generic remediation guidance based on finding title/severity."""
+    """The finding's own remediation, or general guidance based on its title and severity."""
+    own = finding.get("remediation") if isinstance(finding, dict) else finding.remediation
+    if own:
+        return own
     title = (getattr(finding, "title", "") or str(finding.get("title", ""))).lower()
 
     if "sql injection" in title or "sqli" in title:
@@ -71,7 +78,9 @@ def _remediation_text(finding: Any) -> str:
     if severity == "high":
         return "Remediate this finding within 7 days. Review the affected component and apply the vendor patch or configuration fix."
     if severity == "medium":
-        return "Review and remediate this finding within 30 days as part of your normal patch cycle."
+        return (
+            "Review and remediate this finding within 30 days as part of your normal patch cycle."
+        )
     if severity == "low":
         return "Address this finding during the next scheduled maintenance window."
     return "Review this informational finding and assess applicability to your environment."
@@ -98,7 +107,13 @@ def _finding_to_dict(f: Any) -> dict:
         "status": f.status,
         "discovered_by": f.discovered_by or "",
         "notes": f.notes,
-        "created_at": f.created_at.isoformat() if hasattr(f.created_at, "isoformat") else str(f.created_at),
+        "category": f.category,
+        "cwe": f.cwe,
+        "remediation": f.remediation,
+        "tags": list(f.tags or []),
+        "created_at": f.created_at.isoformat()
+        if hasattr(f.created_at, "isoformat")
+        else str(f.created_at),
     }
 
 
@@ -122,19 +137,19 @@ def _scope_to_list(scope_items: list[Any]) -> list[dict]:
         if isinstance(item, dict):
             result.append(item)
         else:
-            result.append({
-                "type": item.type,
-                "value": item.value,
-                "is_excluded": item.is_excluded,
-                "notes": item.notes or "",
-            })
+            result.append(
+                {
+                    "type": item.type,
+                    "value": item.value,
+                    "is_excluded": item.is_excluded,
+                    "notes": item.notes or "",
+                }
+            )
     return result
 
 
 def _build_stats(findings: list[dict]) -> dict:
-    by_severity: dict[str, int] = {
-        "critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0
-    }
+    by_severity: dict[str, int] = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
     for f in findings:
         sev = f.get("severity", "info")
         by_severity[sev] = by_severity.get(sev, 0) + 1
@@ -183,13 +198,18 @@ def render_html(
         "total_findings": len(finding_dicts),
         "by_severity": by_severity,
         "critical_and_high": critical_and_high,
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "generated_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         "version": _APP_VERSION,
     }
     if extra_ctx:
         ctx.update(extra_ctx)
 
     return template.render(**ctx)
+
+
+def _refuse_url(url: str, *args: Any, **kwargs: Any) -> None:
+    """The templates load nothing, so any URL comes from scan data. Never fetch it."""
+    raise ValueError(f"Blocked while creating a PDF: {url[:100]}")
 
 
 def render_pdf(html: str) -> tuple[bytes, str]:
@@ -203,7 +223,8 @@ def render_pdf(html: str) -> tuple[bytes, str]:
     """
     try:
         from weasyprint import HTML as WeasyprintHTML
-        pdf = WeasyprintHTML(string=html).write_pdf()
+
+        pdf = WeasyprintHTML(string=html, url_fetcher=_refuse_url).write_pdf()
         return pdf, "application/pdf"
     except Exception as exc:
         logger.warning("reporting.pdf_fallback", reason=str(exc))
@@ -215,9 +236,10 @@ def generate_executive_report(
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
+    text: dict | None = None,
 ) -> tuple[bytes, str]:
     """Generate an executive summary report (PDF or HTML)."""
-    html = render_html("executive.html.jinja2", engagement, findings, scope_items)
+    html = render_html("executive.html.jinja2", engagement, findings, scope_items, text)
     if as_pdf:
         return render_pdf(html)
     return html.encode("utf-8"), "text/html; charset=utf-8"
@@ -228,9 +250,10 @@ def generate_technical_report(
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
+    text: dict | None = None,
 ) -> tuple[bytes, str]:
     """Generate a full technical report (PDF or HTML)."""
-    html = render_html("technical.html.jinja2", engagement, findings, scope_items)
+    html = render_html("technical.html.jinja2", engagement, findings, scope_items, text)
     if as_pdf:
         return render_pdf(html)
     return html.encode("utf-8"), "text/html; charset=utf-8"
@@ -247,7 +270,7 @@ def generate_json_report(
     by_severity = _build_stats(finding_dicts)
 
     report = {
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": datetime.now(UTC).isoformat(),
         "generator": f"Drift {_APP_VERSION}",
         "engagement": _engagement_to_dict(engagement),
         "scope": _scope_to_list(scope_items or []),
@@ -258,7 +281,16 @@ def generate_json_report(
         },
         "findings": finding_dicts,
     }
-    return json.dumps(report, indent=2, default=str).encode("utf-8"), "application/json; charset=utf-8"
+    return json.dumps(report, indent=2, default=str).encode(
+        "utf-8"
+    ), "application/json; charset=utf-8"
+
+
+def plain_cell(value: Any) -> Any:
+    """Keep a spreadsheet from running text from a scan as a formula."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
 
 
 def generate_csv_report(
@@ -271,9 +303,21 @@ def generate_csv_report(
 
     output = io.StringIO()
     fieldnames = [
-        "id", "title", "severity", "cvss_score", "epss_score", "cisa_kev",
-        "affected_target", "discovered_by", "status", "cve_ids",
-        "attack_technique_ids", "created_at",
+        "id",
+        "title",
+        "severity",
+        "cvss_score",
+        "epss_score",
+        "cisa_kev",
+        "affected_target",
+        "discovered_by",
+        "status",
+        "category",
+        "cwe",
+        "remediation",
+        "cve_ids",
+        "attack_technique_ids",
+        "created_at",
     ]
     writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
@@ -283,7 +327,7 @@ def generate_csv_report(
         row["cve_ids"] = "|".join(f.get("cve_ids", []))
         row["attack_technique_ids"] = "|".join(f.get("attack_technique_ids", []))
         row["cisa_kev"] = "Yes" if f.get("cisa_kev") else "No"
-        writer.writerow(row)
+        writer.writerow({key: plain_cell(value) for key, value in row.items()})
 
     return output.getvalue().encode("utf-8"), "text/csv; charset=utf-8"
 
@@ -294,6 +338,7 @@ def generate_sarif_report(
 ) -> tuple[bytes, str]:
     """Generate a SARIF 2.1.0 report for CI/CD integration."""
     finding_dicts = [_finding_to_dict(f) for f in findings]
+    finding_dicts.sort(key=lambda f: _SEVERITY_ORDER.get(f.get("severity", "info"), 99))
     eng_dict = _engagement_to_dict(engagement)
 
     # Build rules from unique finding titles
@@ -306,9 +351,7 @@ def generate_sarif_report(
                 "name": f["title"].replace(" ", ""),
                 "shortDescription": {"text": f["title"]},
                 "fullDescription": {"text": f.get("description", f["title"])},
-                "defaultConfiguration": {
-                    "level": _severity_to_sarif_level(f["severity"])
-                },
+                "defaultConfiguration": {"level": _severity_to_sarif_level(f["severity"])},
                 "properties": {
                     "tags": f.get("attack_technique_ids", []),
                     "precision": "high",
@@ -318,52 +361,81 @@ def generate_sarif_report(
 
     results = []
     for f in finding_dicts:
-        results.append({
-            "ruleId": f.get("id", ""),
-            "level": _severity_to_sarif_level(f["severity"]),
-            "message": {"text": f.get("description") or f["title"]},
-            "locations": [{
-                "physicalLocation": {
-                    "artifactLocation": {
-                        "uri": f.get("affected_target", ""),
-                        "uriBaseId": "TARGETROOT",
+        results.append(
+            {
+                "ruleId": f.get("id", ""),
+                "level": _severity_to_sarif_level(f["severity"]),
+                "message": {"text": f.get("description") or f["title"]},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": f.get("affected_target", ""),
+                                "uriBaseId": "TARGETROOT",
+                            }
+                        }
                     }
-                }
-            }],
-            "properties": {
-                "severity": f["severity"],
-                "cvssScore": f.get("cvss_score"),
-                "cvssVector": f.get("cvss_vector"),
-                "epssScore": f.get("epss_score"),
-                "cisaKev": f.get("cisa_kev", False),
-                "cveIds": f.get("cve_ids", []),
-                "discoveredBy": f.get("discovered_by", ""),
-                "status": f.get("status", "open"),
-            },
-        })
+                ],
+                "properties": {
+                    "severity": f["severity"],
+                    "cvssScore": f.get("cvss_score"),
+                    "cvssVector": f.get("cvss_vector"),
+                    "epssScore": f.get("epss_score"),
+                    "cisaKev": f.get("cisa_kev", False),
+                    "cveIds": f.get("cve_ids", []),
+                    "discoveredBy": f.get("discovered_by", ""),
+                    "status": f.get("status", "open"),
+                },
+            }
+        )
 
     sarif = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "Drift",
-                    "version": _APP_VERSION,
-                    "informationUri": "https://github.com/dalt0n0/drift",
-                    "rules": list(rules_seen.values()),
-                }
-            },
-            "results": results,
-            "properties": {
-                "engagement": eng_dict["title"],
-                "client": eng_dict["client_name"],
-                "generatedAt": datetime.now(timezone.utc).isoformat(),
-            },
-        }],
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Drift",
+                        "version": _APP_VERSION,
+                        "informationUri": "https://github.com/dalt0n0/drift",
+                        "rules": list(rules_seen.values()),
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "engagement": eng_dict["title"],
+                    "client": eng_dict["client_name"],
+                    "generatedAt": datetime.now(UTC).isoformat(),
+                },
+            }
+        ],
     }
 
-    return json.dumps(sarif, indent=2, default=str).encode("utf-8"), "application/json; charset=utf-8"
+    return json.dumps(sarif, indent=2, default=str).encode(
+        "utf-8"
+    ), "application/json; charset=utf-8"
+
+
+_CLIENT_FIELDS = (
+    *("id", "title", "description", "severity", "status", "affected_target", "remediation"),
+    *("category", "cwe", "cve_ids", "cisa_kev", "created_at"),
+    *("cvss_score", "cvss_vector", "epss_score", "epss_percentile"),
+)
+
+
+def redact_for_client(findings: list[Any]) -> list[dict]:
+    """Keep only what a client may see: no evidence, notes, tools or internal addresses."""
+    redacted = []
+    for finding in findings:
+        full = _finding_to_dict(finding)
+        public = {key: full[key] for key in _CLIENT_FIELDS if key in full}
+        public["affected_target"] = _redact_internal_target(full.get("affected_target") or "")
+        public["description"] = _redact_internal_target(
+            _sanitize_client_description(full.get("description") or "")
+        )
+        redacted.append(public)
+    return redacted
 
 
 def generate_client_report(
@@ -371,32 +443,15 @@ def generate_client_report(
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
+    text: dict | None = None,
 ) -> tuple[bytes, str]:
-    """Generate a redacted client-facing executive report.
-
-    Redacts: internal IPs, exploit details, tool command lines, HTTP request/response.
-    Shows: title, severity, affected_target, remediation guidance only.
-    """
-    # Redact findings
-    redacted: list[Any] = []
-    for f in findings:
-        fd = _finding_to_dict(f)
-        # Strip sensitive evidence
-        fd["evidence"] = {}
-        # Redact internal IPs from affected_target
-        fd["affected_target"] = _redact_internal_target(fd.get("affected_target", ""))
-        # Remove notes (may contain internal details)
-        fd["notes"] = None
-        # Remove raw CVE details from description for client view
-        fd["description"] = _sanitize_client_description(fd.get("description", ""))
-        redacted.append(fd)
-
+    """Generate a client-facing executive report without internal details."""
     html = render_html(
         "executive.html.jinja2",
         engagement,
-        redacted,
-        scope_items,
-        extra_ctx={"is_client_report": True},
+        redact_for_client(findings),
+        [{**item, "notes": ""} for item in _scope_to_list(scope_items or [])],
+        extra_ctx={"is_client_report": True, **(text or {})},
     )
     if as_pdf:
         return render_pdf(html)
@@ -404,13 +459,19 @@ def generate_client_report(
 
 
 def _severity_to_sarif_level(severity: str) -> str:
-    return {"critical": "error", "high": "error", "medium": "warning",
-            "low": "note", "info": "none"}.get(severity, "warning")
+    return {
+        "critical": "error",
+        "high": "error",
+        "medium": "warning",
+        "low": "note",
+        "info": "none",
+    }.get(severity, "warning")
 
 
 def _redact_internal_target(target: str) -> str:
     """Redact private IP address octets from a target string."""
     import re
+
     # Replace 10.x, 172.16-31.x, 192.168.x patterns
     target = re.sub(r"10\.\d+\.\d+\.\d+", "10.x.x.x", target)
     target = re.sub(r"172\.(1[6-9]|2\d|3[01])\.\d+\.\d+", "172.x.x.x", target)
@@ -435,7 +496,7 @@ async def store_report_minio(
     file_extension: str,
 ) -> str:
     """Store a report in MinIO and return the object key."""
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     object_key = f"reports/{engagement_id}/{timestamp}_{report_type}.{file_extension}"
 
     content_types = {
@@ -448,27 +509,10 @@ async def store_report_minio(
     content_type = content_types.get(file_extension, "application/octet-stream")
 
     try:
-        from app.config import get_settings
-        from minio import Minio
-
-        settings = get_settings()
-        client = Minio(
-            settings.MINIO_ENDPOINT,
-            access_key=settings.MINIO_ROOT_USER,
-            secret_key=settings.MINIO_ROOT_PASSWORD,
-            secure=settings.MINIO_SECURE,
+        await storage.put(
+            get_settings().MINIO_BUCKET_REPORTS, object_key, report_bytes, content_type
         )
-        bucket = settings.MINIO_BUCKET_REPORTS
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-
-        import io as _io
-        client.put_object(
-            bucket, object_key, _io.BytesIO(report_bytes),
-            length=len(report_bytes), content_type=content_type,
-        )
-        logger.info("reporting.stored", path=object_key, size=len(report_bytes))
-    except Exception as exc:
+    except storage.StorageError as exc:
         logger.warning("reporting.store_error", error=str(exc))
 
     return object_key

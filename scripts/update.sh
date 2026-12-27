@@ -10,12 +10,15 @@ echo "[+] Pulling latest..."
 git pull
 
 echo "[+] Rebuilding images..."
-$DC build api ui
+$DC build api worker ui
+
+echo "[+] Stopping the worker (running scans continue after the update)..."
+$DC stop worker
 
 echo "[+] Running migrations..."
 $DC run --rm api alembic upgrade head
 
 echo "[+] Restarting..."
-$DC up -d
+$DC up -d --remove-orphans
 
 echo "[+] Done. UI → http://localhost:3000"

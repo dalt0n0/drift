@@ -1,17 +1,17 @@
 """Tests for reporting service: HTML rendering, JSON, CSV, SARIF."""
+
 from __future__ import annotations
 
 import csv
 import io
 import json
 import uuid
-from datetime import datetime, timezone
-from unittest.mock import patch
-
+from datetime import UTC, datetime
 
 # ---------------------------------------------------------------------------
 # Minimal stub engagement / finding objects
 # ---------------------------------------------------------------------------
+
 
 class _Eng:
     def __init__(self):
@@ -45,8 +45,10 @@ class _Finding:
         self.discovered_by = "nuclei"
         self.deduplicated_from = []
         self.notes = None
-        self.created_at = datetime.now(timezone.utc)
-        self.updated_at = datetime.now(timezone.utc)
+        self.category = self.cwe = self.remediation = None
+        self.tags = []
+        self.created_at = datetime.now(UTC)
+        self.updated_at = datetime.now(UTC)
 
 
 class _ScopeItem:
@@ -62,12 +64,11 @@ class _ScopeItem:
 # ---------------------------------------------------------------------------
 
 from app.services.reporting import (
-    _finding_to_dict,
-    _engagement_to_dict,
     _build_stats,
+    _finding_to_dict,
     _remediation_text,
-    generate_json_report,
     generate_csv_report,
+    generate_json_report,
     generate_sarif_report,
     render_html,
 )
@@ -114,7 +115,9 @@ class TestRemediationText:
     def test_xss(self):
         f = _Finding(title="XSS via search")
         text = _remediation_text(f)
-        assert "encod" in text.lower() or "csp" in text.lower() or "content-security" in text.lower()
+        assert (
+            "encod" in text.lower() or "csp" in text.lower() or "content-security" in text.lower()
+        )
 
     def test_csrf(self):
         f = _Finding(title="CSRF Token Missing")
@@ -136,7 +139,7 @@ class TestJSONReport:
     def test_valid_json(self):
         eng = _Eng()
         findings = [_Finding(), _Finding(severity="critical", cisa_kev=True)]
-        data = generate_json_report(eng, findings)
+        data, _ = generate_json_report(eng, findings)
         parsed = json.loads(data)
         assert "findings" in parsed
         assert "summary" in parsed
@@ -150,25 +153,24 @@ class TestJSONReport:
             _Finding(severity="critical", title="Critical"),
             _Finding(severity="medium", title="Medium"),
         ]
-        data = generate_json_report(eng, findings)
+        data, _ = generate_json_report(eng, findings)
         parsed = json.loads(data)
         severities = [f["severity"] for f in parsed["findings"]]
         order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
         assert all(
-            order[severities[i]] <= order[severities[i + 1]]
-            for i in range(len(severities) - 1)
+            order[severities[i]] <= order[severities[i + 1]] for i in range(len(severities) - 1)
         )
 
     def test_engagement_fields_present(self):
         eng = _Eng()
-        data = generate_json_report(eng, [])
+        data, _ = generate_json_report(eng, [])
         parsed = json.loads(data)
         assert parsed["engagement"]["title"] == "Test Engagement"
         assert parsed["engagement"]["client_name"] == "Acme Corp"
 
     def test_empty_findings(self):
         eng = _Eng()
-        data = generate_json_report(eng, [])
+        data, _ = generate_json_report(eng, [])
         parsed = json.loads(data)
         assert parsed["summary"]["total_findings"] == 0
 
@@ -177,7 +179,7 @@ class TestCSVReport:
     def test_valid_csv(self):
         eng = _Eng()
         findings = [_Finding(), _Finding(severity="critical")]
-        data = generate_csv_report(eng, findings)
+        data, _ = generate_csv_report(eng, findings)
         reader = csv.DictReader(io.StringIO(data.decode("utf-8")))
         rows = list(reader)
         assert len(rows) == 2
@@ -185,7 +187,7 @@ class TestCSVReport:
     def test_csv_fields(self):
         eng = _Eng()
         findings = [_Finding(cisa_kev=True)]
-        data = generate_csv_report(eng, findings)
+        data, _ = generate_csv_report(eng, findings)
         reader = csv.DictReader(io.StringIO(data.decode("utf-8")))
         row = next(reader)
         assert row["title"] == "SQL Injection"
@@ -196,7 +198,7 @@ class TestCSVReport:
 
     def test_empty_findings(self):
         eng = _Eng()
-        data = generate_csv_report(eng, [])
+        data, _ = generate_csv_report(eng, [])
         reader = csv.DictReader(io.StringIO(data.decode("utf-8")))
         assert list(reader) == []
 
@@ -205,7 +207,7 @@ class TestSARIFReport:
     def test_valid_sarif_structure(self):
         eng = _Eng()
         findings = [_Finding(), _Finding(severity="critical")]
-        data = generate_sarif_report(eng, findings)
+        data, _ = generate_sarif_report(eng, findings)
         sarif = json.loads(data)
         assert sarif["version"] == "2.1.0"
         assert len(sarif["runs"]) == 1
@@ -215,6 +217,7 @@ class TestSARIFReport:
 
     def test_severity_to_sarif_level(self):
         from app.services.reporting import _severity_to_sarif_level
+
         assert _severity_to_sarif_level("critical") == "error"
         assert _severity_to_sarif_level("high") == "error"
         assert _severity_to_sarif_level("medium") == "warning"
@@ -224,7 +227,7 @@ class TestSARIFReport:
     def test_result_properties(self):
         eng = _Eng()
         findings = [_Finding(cisa_kev=True)]
-        data = generate_sarif_report(eng, findings)
+        data, _ = generate_sarif_report(eng, findings)
         sarif = json.loads(data)
         result = sarif["runs"][0]["results"][0]
         assert result["properties"]["cisaKev"] is True
@@ -232,7 +235,7 @@ class TestSARIFReport:
 
     def test_empty_findings(self):
         eng = _Eng()
-        data = generate_sarif_report(eng, [])
+        data, _ = generate_sarif_report(eng, [])
         sarif = json.loads(data)
         assert sarif["runs"][0]["results"] == []
 
@@ -273,6 +276,7 @@ class TestHTMLReport:
 class TestRedaction:
     def test_redact_internal_target(self):
         from app.services.reporting import _redact_internal_target
+
         assert "10.x.x.x" in _redact_internal_target("https://10.1.2.3/admin")
         assert "192.168.x.x" in _redact_internal_target("192.168.1.100")
         assert "172.x.x.x" in _redact_internal_target("172.16.0.1")

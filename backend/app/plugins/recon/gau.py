@@ -1,4 +1,5 @@
 """gau (GetAllURLs): fetch known URLs from multiple sources."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -19,6 +20,7 @@ class GauPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=180,
         safe_mode_allowed=True,
+        target_form="domain",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -40,10 +42,12 @@ class GauPlugin(BasePlugin):
                 url = data.get("url", "")
                 if url and url not in seen:
                     seen.add(url)
-                    urls.append({
-                        "url": url,
-                        "source": data.get("source", "gau"),
-                    })
+                    urls.append(
+                        {
+                            "url": url,
+                            "source": data.get("source", "gau"),
+                        }
+                    )
             except json.JSONDecodeError:
                 # Plain text output
                 if line.startswith("http") and line not in seen:

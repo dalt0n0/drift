@@ -1,4 +1,5 @@
 """ffuf: fast web fuzzer for directory and parameter discovery."""
+
 from __future__ import annotations
 
 import json
@@ -23,6 +24,7 @@ class FfufPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=600,
         safe_mode_allowed=False,
+        target_form="url",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -36,11 +38,14 @@ class FfufPlugin(BasePlugin):
 
         cmd = [
             "ffuf",
-            "-u", url,
-            "-w", wordlist,
-            "-json",           # JSONL to stdout — no temp file, works in container
+            "-u",
+            url,
+            "-w",
+            wordlist,
+            "-json",  # JSONL to stdout — no temp file, works in container
             "-noninteractive",
-            "-fc", filter_codes,
+            "-fc",
+            filter_codes,
         ]
         if extensions:
             cmd.extend(["-e", extensions])
@@ -60,16 +65,18 @@ class FfufPlugin(BasePlugin):
                 continue
             try:
                 r = json.loads(line)
-                findings.append({
-                    "url": r.get("url", ""),
-                    "path": r.get("input", {}).get("FUZZ", ""),
-                    "status": r.get("status", 0),
-                    "length": r.get("length", 0),
-                    "words": r.get("words", 0),
-                    "lines": r.get("lines", 0),
-                    "content_type": r.get("content-type", ""),
-                    "redirect_location": r.get("redirectlocation", ""),
-                })
+                findings.append(
+                    {
+                        "url": r.get("url", ""),
+                        "path": r.get("input", {}).get("FUZZ", ""),
+                        "status": r.get("status", 0),
+                        "length": r.get("length", 0),
+                        "words": r.get("words", 0),
+                        "lines": r.get("lines", 0),
+                        "content_type": r.get("content-type", ""),
+                        "redirect_location": r.get("redirectlocation", ""),
+                    }
+                )
             except json.JSONDecodeError:
                 continue
 

@@ -5,6 +5,54 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 
 ---
 
+## [Unreleased]
+
+### Security
+- Self-registration is refused unless `OPEN_REGISTRATION=true`, and can no longer choose a role
+- Scope, exclusions, engagement dates and authorization are enforced before every tool starts
+- Hard blocks apply to URLs, CIDRs, alternative IP spellings and the addresses hostnames resolve to
+- Run parameters are checked against an allow-list for each tool; targets cannot be read as options
+- Failed logins now count towards the lockout and appear in the audit log
+- API keys work again, and expired keys are refused
+- Rate limits are applied, and `X-Forwarded-For` is read only from trusted proxies
+- A required password change is enforced by the server, and password rules apply everywhere
+- The app refuses to start with the example secrets from `.env.example`
+- People only see engagements they own or were added to. Leads and admins see all
+- Authorization needs the stored letter, its signatory and a lead's confirmation, and can expire
+- The API no longer has the Docker socket. The tools container has no secrets
+- Client reports leave internal details out in every format; CSV exports escape formulas; PDF rendering cannot fetch URLs
+- MFA cannot be set up again while it is on
+
+### Added
+- Scan worker with a durable queue: runs survive restarts, and can be stopped, continued and repeated
+- Live output with replay, stored raw output, and limits per engagement
+- Assets; tools use what earlier ones discovered; import from Nmap, Burp and Nessus
+- Findings: review queue, bulk changes, merging, assignees, remediation, retests
+- Reports: saved text, preview, and versions approved by a lead that clients can download
+- Vault for credentials, deleted when an engagement closes
+- Sessions, API keys and MFA in the UI
+- `python -m app.cli verify-audit`, `check-tools` and `openapi`
+
+### Changed
+- **Action needed:** authorization has to be confirmed again for every engagement, because earlier confirmations have no letter
+- **Action needed:** add viewers, testers and clients to the engagements they work on. They no longer see all of them
+- **Action needed:** remove the `CELERY_*` settings and start the new `worker` service
+- The API (8000) and the MinIO console (9001) are only reachable from the server itself. Use the UI's address, port 3000
+- Unknown roles in the database become `viewer`
+- The WebSocket address is `/ws/runs/{run_id}`, with the token as a subprotocol
+- The UI was rebuilt. Each engagement and finding has its own address
+- **Action needed for internal tests:** `ALLOW_RFC1918=true` is no longer enough. A lead must also allow private targets on each engagement. Run `alembic upgrade head`
+- **Action needed behind a proxy:** set `TRUSTED_PROXIES` to your proxy's address
+- A `url` scope item no longer authorizes the whole host. Add a `domain` or `ip` item for that
+- Cancelling a run stops it before the next tool, and it stays cancelled
+- Unknown run parameters, including `flags`, are rejected. `flags` never had any effect
+
+### Removed
+- Celery, and the `workers/` folder
+- Placeholder vault screen, notifications and activity panel, which showed placeholder data
+
+---
+
 ## [0.1.0] - 2026-04-21
 
 ### Added

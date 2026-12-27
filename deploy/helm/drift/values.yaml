@@ -134,6 +134,8 @@ config:
   debug: "false"
   openRegistration: "false"
   allowedOrigins: "https://drift.example.com"
+  # IPs or CIDRs allowed to set X-Forwarded-For (your ingress controller)
+  trustedProxies: ""
   allowRfc1918: "false"
   enableCloudModules: "false"
   auditLogPath: /var/drift/audit/audit.jsonl

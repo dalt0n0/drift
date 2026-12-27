@@ -1,11 +1,11 @@
 """Audit log router: searchable, filterable, paginated, exportable (admin only)."""
+
 from __future__ import annotations
 
 import csv
 import io
 import math
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
@@ -13,12 +13,15 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from sqlalchemy import and_, func, select
 
 from app.core.audit import verify_chain
-from app.core.deps import CurrentUser, DB
+from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.audit import AuditEntry
+from app.models.user import User
 from app.schemas.audit import AuditEntryResponse, AuditListResponse, IntegrityCheckResponse
+from app.services.reporting import plain_cell
 
 log = structlog.get_logger(__name__)
+_MAX_EXPORT = 100_000
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 
@@ -27,16 +30,16 @@ async def list_audit_entries(
     request: Request,
     current_user: CurrentUser,
     db: DB,
-    actor_id: Optional[UUID] = Query(None),
-    action: Optional[str] = Query(None),
-    resource_type: Optional[str] = Query(None),
-    resource_id: Optional[str] = Query(None),
-    outcome: Optional[str] = Query(None),
-    from_time: Optional[datetime] = Query(None),
-    to_time: Optional[datetime] = Query(None),
+    actor_id: UUID | None = Query(None),
+    action: str | None = Query(None),
+    resource_type: str | None = Query(None),
+    resource_id: str | None = Query(None),
+    outcome: str | None = Query(None),
+    from_time: datetime | None = Query(None),
+    to_time: datetime | None = Query(None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=500),
-    export_format: Optional[str] = Query(None, pattern="^(json|csv)$"),
+    export_format: str | None = Query(None, pattern="^(json|csv)$"),
 ):
     """List audit log entries with filtering, pagination, and export."""
     require_role(current_user.role, Role.admin)
@@ -68,37 +71,60 @@ async def list_audit_entries(
     total_result = await db.execute(count_query)
     total = total_result.scalar_one()
 
-    offset = (page - 1) * page_size
-    result = await db.execute(
-        base_query.order_by(AuditEntry.timestamp.desc()).offset(offset).limit(page_size)
+    # Ordered by seq: entries written in the same instant keep their order
+    query = (
+        base_query.add_columns(User.username)
+        .outerjoin(User, User.id == AuditEntry.actor_id)
+        .order_by(AuditEntry.seq.desc())
     )
-    entries = result.scalars().all()
+    if export_format:
+        query = query.limit(_MAX_EXPORT)  # all pages
+    else:
+        query = query.offset((page - 1) * page_size).limit(page_size)
+    entries = []
+    for entry, username in await db.execute(query):
+        item = AuditEntryResponse.model_validate(entry)
+        item.actor_name = username
+        entries.append(item)
 
     # CSV export
     if export_format == "csv":
         output = io.StringIO()
         fieldnames = [
-            "id", "timestamp", "actor_id", "actor_ip", "user_agent",
-            "action", "resource_type", "resource_id", "outcome",
-            "request_id", "session_id", "chain_hash",
+            "id",
+            "timestamp",
+            "actor_id",
+            "actor_name",
+            "actor_ip",
+            "user_agent",
+            "action",
+            "resource_type",
+            "resource_id",
+            "outcome",
+            "request_id",
+            "session_id",
+            "chain_hash",
         ]
         writer = csv.DictWriter(output, fieldnames=fieldnames)
         writer.writeheader()
         for entry in entries:
-            writer.writerow({
-                "id": str(entry.id),
-                "timestamp": entry.timestamp.isoformat(),
-                "actor_id": str(entry.actor_id) if entry.actor_id else "",
-                "actor_ip": entry.actor_ip or "",
-                "user_agent": entry.user_agent or "",
-                "action": entry.action,
-                "resource_type": entry.resource_type or "",
-                "resource_id": entry.resource_id or "",
-                "outcome": entry.outcome,
-                "request_id": entry.request_id or "",
-                "session_id": entry.session_id or "",
-                "chain_hash": entry.chain_hash,
-            })
+            writer.writerow(
+                {
+                    "id": str(entry.id),
+                    "timestamp": entry.timestamp.isoformat(),
+                    "actor_id": str(entry.actor_id) if entry.actor_id else "",
+                    "actor_name": plain_cell(entry.actor_name or ""),
+                    "actor_ip": entry.actor_ip or "",
+                    "user_agent": plain_cell(entry.user_agent or ""),
+                    "action": entry.action,
+                    "resource_type": entry.resource_type or "",
+                    "resource_id": plain_cell(entry.resource_id or ""),
+                    "outcome": entry.outcome,
+                    "request_id": plain_cell(entry.request_id or ""),
+                    "session_id": entry.session_id or "",
+                    "chain_hash": entry.chain_hash,
+                }
+            )
         csv_content = output.getvalue()
         return Response(
             content=csv_content,
@@ -107,7 +133,7 @@ async def list_audit_entries(
         )
 
     return AuditListResponse(
-        items=[AuditEntryResponse.model_validate(e) for e in entries],
+        items=entries,
         total=total,
         page=page,
         page_size=page_size,
@@ -128,7 +154,7 @@ async def check_chain_integrity(
     entries_checked = count_result.scalar_one()
 
     return IntegrityCheckResponse(
-        timestamp=datetime.now(timezone.utc),
+        timestamp=datetime.now(UTC),
         valid=is_valid,
         message=message if message else "Audit chain integrity verified successfully.",
         entries_checked=entries_checked,

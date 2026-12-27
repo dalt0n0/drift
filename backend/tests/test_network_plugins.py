@@ -1,11 +1,10 @@
 """Tests for Phase 4 network testing plugins."""
+
 from __future__ import annotations
 
 import json
 import sys
 import types
-
-import pytest
 
 
 def _stub_module(name: str) -> types.ModuleType:
@@ -16,9 +15,15 @@ def _stub_module(name: str) -> types.ModuleType:
 
 def _ensure_stubs() -> None:
     stubs = [
-        "structlog", "minio", "app", "app.config", "app.plugins",
-        "app.plugins.manifest", "app.plugins.tool_runner",
-        "app.plugins.rate_limiter", "app.plugins.scope_guard",
+        "structlog",
+        "minio",
+        "app",
+        "app.config",
+        "app.plugins",
+        "app.plugins.manifest",
+        "app.plugins.tool_runner",
+        "app.plugins.rate_limiter",
+        "app.plugins.scope_guard",
         "app.plugins.base",
     ]
     for s in stubs:
@@ -61,10 +66,13 @@ def _ensure_stubs() -> None:
 
     base_mod = sys.modules["app.plugins.base"]
     if not hasattr(base_mod, "BasePlugin"):
+
         class BasePlugin:
             manifest = None
+
             def __init__(self, rate_limiter=None):
                 pass
+
         base_mod.BasePlugin = BasePlugin
 
     sg_mod = sys.modules["app.plugins.scope_guard"]
@@ -73,11 +81,20 @@ def _ensure_stubs() -> None:
 
     sl = sys.modules["structlog"]
     if not hasattr(sl, "get_logger"):
+
         class _Logger:
-            def debug(self, *a, **kw): pass
-            def info(self, *a, **kw): pass
-            def warning(self, *a, **kw): pass
-            def error(self, *a, **kw): pass
+            def debug(self, *a, **kw):
+                pass
+
+            def info(self, *a, **kw):
+                pass
+
+            def warning(self, *a, **kw):
+                pass
+
+            def error(self, *a, **kw):
+                pass
+
         sl.get_logger = lambda *a, **kw: _Logger()
 
 
@@ -92,12 +109,14 @@ def make_result(stdout: str = "", exit_code: int = 0) -> ToolResult:
 
 def _import(module_path, cls_name):
     import importlib
+
     return getattr(importlib.import_module(module_path), cls_name)
 
 
 # ---------------------------------------------------------------------------
 # enum4linux-ng
 # ---------------------------------------------------------------------------
+
 
 class TestEnum4linuxNgPlugin:
     def setup_method(self):
@@ -153,6 +172,7 @@ class TestEnum4linuxNgPlugin:
 # netexec
 # ---------------------------------------------------------------------------
 
+
 class TestNetExecPlugin:
     def setup_method(self):
         self.Plugin = _import("app.plugins.network.netexec", "NetExecPlugin")
@@ -172,11 +192,13 @@ class TestNetExecPlugin:
 
     def test_build_command_with_creds(self):
         p = self.Plugin()
-        cmd = p.build_command({
-            "targets": ["10.0.0.1"],
-            "username": "admin",
-            "password": "Password1",
-        })
+        cmd = p.build_command(
+            {
+                "targets": ["10.0.0.1"],
+                "username": "admin",
+                "password": "Password1",
+            }
+        )
         assert "-u" in cmd
         assert "admin" in cmd
         assert "-p" in cmd
@@ -199,6 +221,7 @@ class TestNetExecPlugin:
 # ---------------------------------------------------------------------------
 # smbmap
 # ---------------------------------------------------------------------------
+
 
 class TestSmbmapPlugin:
     def setup_method(self):
@@ -243,6 +266,7 @@ class TestSmbmapPlugin:
 # ---------------------------------------------------------------------------
 # ldapsearch
 # ---------------------------------------------------------------------------
+
 
 class TestLdapsearchPlugin:
     def setup_method(self):
@@ -289,6 +313,7 @@ class TestLdapsearchPlugin:
 # ---------------------------------------------------------------------------
 # onesixtyone
 # ---------------------------------------------------------------------------
+
 
 class TestOnesixtyonePlugin:
     def setup_method(self):

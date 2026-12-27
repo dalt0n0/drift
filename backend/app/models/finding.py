@@ -1,9 +1,10 @@
 """Finding model: stores vulnerabilities discovered during engagement runs."""
+
 from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     Boolean,
@@ -11,8 +12,10 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -21,7 +24,7 @@ from app.database import Base
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class FindingSeverity(str, enum.Enum):
@@ -39,6 +42,7 @@ class FindingStatus(str, enum.Enum):
     false_positive = "false_positive"
     remediated = "remediated"
     accepted_risk = "accepted_risk"
+    duplicate = "duplicate"  # merged into another finding
 
 
 class Finding(Base):
@@ -48,11 +52,10 @@ class Finding(Base):
         Index("ix_findings_severity", "severity"),
         Index("ix_findings_status", "status"),
         Index("ix_findings_run_id", "run_id"),
+        UniqueConstraint("engagement_id", "fingerprint", name="uq_findings_fingerprint"),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     engagement_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("engagements.id", ondelete="CASCADE"),
@@ -72,13 +75,9 @@ class Finding(Base):
     cvss_vector: Mapped[str | None] = mapped_column(String(256), nullable=True)
     epss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     epss_percentile: Mapped[float | None] = mapped_column(Float, nullable=True)
-    cve_ids: Mapped[list] = mapped_column(
-        ARRAY(String), nullable=False, default=list
-    )
+    cve_ids: Mapped[list] = mapped_column(ARRAY(String), nullable=False, default=list)
     cisa_kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    attack_technique_ids: Mapped[list] = mapped_column(
-        ARRAY(String), nullable=False, default=list
-    )
+    attack_technique_ids: Mapped[list] = mapped_column(ARRAY(String), nullable=False, default=list)
     affected_target: Mapped[str] = mapped_column(String(512), nullable=False, default="")
     # JSONB: screenshots, output snippets, request/response pairs
     evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
@@ -90,6 +89,23 @@ class Finding(Base):
     deduplicated_from: Mapped[list] = mapped_column(
         ARRAY(UUID(as_uuid=True)), nullable=False, default=list
     )
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cwe: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    remediation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tags: Mapped[list] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default="{}"
+    )
+    assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", name="fk_findings_assignee_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # Identifies the same issue across scans. Empty for findings written by hand.
+    fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    times_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # One entry per retest: when, what it found and how the status changed
+    retests: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     # Analyst notes
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(

@@ -3,65 +3,50 @@
 ## Component Overview
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                      Client (Browser)                    │
-│              React SPA (index.html, CDN libs)            │
-└───────────────────────┬─────────────────────────────────┘
-                        │ HTTPS / WSS
-┌───────────────────────▼─────────────────────────────────┐
-│                  Nginx (TLS termination)                  │
-│           Rate limiting · Security headers                │
-└────────────┬───────────────────────┬────────────────────┘
-             │ /api/*                │ /ws/*
-┌────────────▼────────────┐  ┌───────▼─────────────────────┐
-│   FastAPI (Uvicorn)      │  │  WebSocket Handler           │
-│   Auth · RBAC · Audit    │  │  Real-time scan output       │
-│   Engagements · Findings │  └─────────────────────────────┘
-│   Reports · Vault        │
-└────────┬────────┬────────┘
-         │        │
-┌────────▼──┐  ┌──▼──────────┐
-│ PostgreSQL │  │    Redis     │
-│  (primary  │  │  (cache +   │
-│   store)   │  │  task queue)│
-└────────────┘  └─────────────┘
-                      │
-┌─────────────────────▼──────────────────────────────────┐
-│              Celery Workers                             │
-│  Passive Recon · Active Scan · Web Test · Network Test │
-│  Each plugin: subprocess wrapper + result parser        │
-└─────────────────────────────────────────────────────────┘
-                      │
-┌─────────────────────▼──────────────────────────────────┐
-│                   MinIO (S3)                            │
-│  Artifacts · Evidence · Reports · Audit Archive         │
-└─────────────────────────────────────────────────────────┘
+Browser ── HTTP(S), WebSocket ──▶ ui (nginx: React app, proxy)
+                                   │
+                                   ▼
+                                  api (FastAPI) ──▶ redis (rate limits)
+                                   │      │
+                                   ▼      ▼
+                            postgres    minio (tool output, letters)
+                                   ▲      ▲
+                                   │      │
+                                  worker ─┘
+                                   │ docker exec
+                                   ▼
+                                  tools (scanners) ──▶ targets
 ```
 
-## Phase Roadmap
+- **api** checks every request and only writes a run to the database. It cannot start tools.
+- **worker** claims runs from PostgreSQL one at a time, under a database lock, so a run survives restarts of any service and is done by one worker only. A heartbeat returns the run of a dead worker to the queue. It continues after the last finished tool.
+- **tools** holds the scanners and nothing else: no secrets, and no route to the other services.
+- Output goes to the `run_events` table. The WebSocket reads it from there, so it can replay and any API process can serve it.
 
-| Phase | Scope |
-|-------|-------|
-| 1 (current) | Scaffold, auth, RBAC, audit log, API skeleton |
-| 2 | Engagement/scope models, plugin manifest, orchestrator core |
-| 3 | Passive + active recon (Subfinder, Amass, Nmap, httpx) |
-| 4 | Web + network testing (Nuclei, ZAP, ffuf, NetExec) |
-| 5 | CVE correlation, CVSS/EPSS, PDF/HTML/SARIF reporting |
-| 6 | SBOM, cosign signing, SLSA provenance, Helm chart |
-| 7 | E2E tests vs Juice Shop + DVWA, v0.1.0 release |
+## From tool to report
+
+1. A plugin builds a command from checked parameters and parses the output.
+2. `services/results.py` turns that into assets and findings. A fingerprint recognises what is known already.
+3. The next tool gets the discovered assets that are in scope. Scope, authorization and dates are checked again before each tool.
+4. New findings have the status `suggested`. Only reviewed ones reach a report.
+5. Approval stores the text, scope and findings as a version that never changes.
+
+## Access
+
+`core/access.py` decides who sees an engagement, for REST, WebSocket, reports and files alike. Leads and admins see all of them, everyone else those they own or were added to. Others are reported as not found.
 
 ## Security Architecture
 
 ### Authentication Flow
 1. POST /api/auth/login → verify Argon2id hash → check MFA → issue JWT (15min) + refresh cookie (30d)
-2. Refresh cookie: httpOnly, Secure, SameSite=Strict, path=/api/auth
+2. Refresh cookie: httpOnly, Secure (in production), SameSite=Strict, path=/api/auth
 3. Refresh rotation: old token revoked on every /refresh call
 4. API keys: drk_ prefix, SHA-256 stored, prefix shown in UI
 
 ### Audit Log Chain
-Every write acquires a SELECT FOR UPDATE lock on the last row, computes SHA-256(prev_canonical_json), stores as chain_hash. Tamper detection: recompute all hashes in order; any mismatch = tamper detected.
+Entries are written one at a time under a database lock and numbered (`seq`). Each stores a hash over the previous entry. Recomputing the hashes in order shows changes and gaps. It cannot show that the newest entries were cut off, or that someone with write access to the database rewrote the whole chain: compare with the JSONL copy, and ship that copy to another machine.
 
 ### Network Isolation
 - PostgreSQL + Redis on internal Docker network (not reachable externally)
-- API + Nginx on external network
-- Celery workers on internal + tools network
+- Only the ui is published. The API and the MinIO console listen on 127.0.0.1
+- The tools container has a network of its own. An egress firewall there is the only hard guarantee against a tool that leaves the scope by itself

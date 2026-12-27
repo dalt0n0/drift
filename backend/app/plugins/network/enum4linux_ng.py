@@ -1,4 +1,5 @@
 """enum4linux-ng: SMB/Samba/RPC/LDAP enumeration."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,7 @@ class Enum4linuxNgPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=False,
+        target_form="host",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -45,55 +47,65 @@ class Enum4linuxNgPlugin(BasePlugin):
             # Users
             users = data.get("users", {})
             if users:
-                findings.append({
-                    "type": "smb_users",
-                    "severity": "medium",
-                    "detail": f"Enumerated {len(users)} users",
-                    "data": list(users.values()),
-                })
+                findings.append(
+                    {
+                        "type": "smb_users",
+                        "severity": "medium",
+                        "detail": f"Enumerated {len(users)} users",
+                        "data": list(users.values()),
+                    }
+                )
 
             # Groups
             groups = data.get("groups", {})
             if groups:
-                findings.append({
-                    "type": "smb_groups",
-                    "severity": "low",
-                    "detail": f"Enumerated {len(groups)} groups",
-                    "data": list(groups.values()),
-                })
+                findings.append(
+                    {
+                        "type": "smb_groups",
+                        "severity": "low",
+                        "detail": f"Enumerated {len(groups)} groups",
+                        "data": list(groups.values()),
+                    }
+                )
 
             # Shares
             shares = data.get("shares", {})
             if shares:
                 for share_name, share_info in shares.items():
                     access = share_info.get("access", "")
-                    findings.append({
-                        "type": "smb_share",
-                        "severity": "high" if "READ" in str(access) else "info",
-                        "share": share_name,
-                        "access": access,
-                        "comment": share_info.get("comment", ""),
-                    })
+                    findings.append(
+                        {
+                            "type": "smb_share",
+                            "severity": "high" if "READ" in str(access) else "info",
+                            "share": share_name,
+                            "access": access,
+                            "comment": share_info.get("comment", ""),
+                        }
+                    )
 
             # OS info
             os_info = data.get("os_info", {})
             if os_info:
-                findings.append({
-                    "type": "os_info",
-                    "severity": "info",
-                    "detail": str(os_info),
-                })
+                findings.append(
+                    {
+                        "type": "os_info",
+                        "severity": "info",
+                        "detail": str(os_info),
+                    }
+                )
 
             # Password policy
             password_policy = data.get("password_policy", {})
             if password_policy:
                 min_len = password_policy.get("min_password_length", 99)
-                findings.append({
-                    "type": "password_policy",
-                    "severity": "high" if min_len < 8 else "low",
-                    "min_length": min_len,
-                    "detail": str(password_policy),
-                })
+                findings.append(
+                    {
+                        "type": "password_policy",
+                        "severity": "high" if min_len < 8 else "low",
+                        "min_length": min_len,
+                        "detail": str(password_policy),
+                    }
+                )
 
         except (json.JSONDecodeError, AttributeError):
             pass

@@ -1,4 +1,5 @@
 """Subfinder: fast passive subdomain discovery."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -19,6 +20,8 @@ class SubfinderPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        target_form="domain",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -29,9 +32,6 @@ class SubfinderPlugin(BasePlugin):
         else:
             # Multiple domains: use comma-separated
             cmd.extend(["-d", ",".join(targets)])
-        # Optional: custom resolvers
-        if inputs.get("resolvers_file"):
-            cmd.extend(["-rL", inputs["resolvers_file"]])
         return cmd
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
@@ -47,10 +47,12 @@ class SubfinderPlugin(BasePlugin):
                 data = json.loads(line)
                 host = data.get("host", "")
                 if host:
-                    subdomains.append({
-                        "subdomain": host,
-                        "source": data.get("source", "subfinder"),
-                    })
+                    subdomains.append(
+                        {
+                            "subdomain": host,
+                            "source": data.get("source", "subfinder"),
+                        }
+                    )
             except json.JSONDecodeError:
                 # Plain text fallback (non-json mode)
                 if line and "." in line:

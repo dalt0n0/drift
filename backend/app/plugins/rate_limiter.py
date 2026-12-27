@@ -1,9 +1,9 @@
 """RateLimiter: Redis token-bucket rate limiter for plugin execution."""
+
 from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
 
 import structlog
 
@@ -45,9 +45,7 @@ class RateLimiter:
         try:
             import redis.asyncio as aioredis
 
-            self._redis = aioredis.from_url(
-                self._redis_url, decode_responses=True
-            )
+            self._redis = aioredis.from_url(self._redis_url, decode_responses=True)
             # Test connection
             await self._redis.ping()
             return self._redis

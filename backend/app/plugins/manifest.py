@@ -1,9 +1,9 @@
 """Plugin manifest and registry with dependency DAG topological sort."""
+
 from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,10 @@ class PluginManifest:
     rate_limit: int = 0  # max concurrent executions (0 = unlimited)
     timeout_seconds: int = 300  # default timeout
     safe_mode_allowed: bool = True  # can run in safe (non-intrusive) mode
+    # What it takes: "domain", "host" (a name or address), "url", or "any" of them
+    target_form: str = "any"
+    multi_target: bool = False  # one command can take several targets
+    experimental: bool = False  # not yet checked against the real tool's output
 
 
 class CyclicDependencyError(Exception):
@@ -125,9 +129,7 @@ class PluginRegistry:
         if len(sorted_order) != len(names):
             # Find cycle participants
             remaining = names - set(sorted_order)
-            raise CyclicDependencyError(
-                f"Cyclic dependency detected among plugins: {remaining}"
-            )
+            raise CyclicDependencyError(f"Cyclic dependency detected among plugins: {remaining}")
 
         return sorted_order
 

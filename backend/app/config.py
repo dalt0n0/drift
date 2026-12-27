@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,9 +47,13 @@ class Settings(BaseSettings):
     AUDIT_LOG_PATH: str = "/var/drift/audit/audit.jsonl"
     AUDIT_RETENTION_DAYS: int = 365
 
-    # Celery
-    CELERY_BROKER_URL: str = "redis://:changeme@redis:6379/1"
-    CELERY_RESULT_BACKEND: str = "redis://:changeme@redis:6379/2"
+    # Scan worker: how many runs it works on at once
+    WORKER_CONCURRENCY: int = 2
+    # Look up CVEs at first.org (EPSS) and cisa.gov (KEV). Sends only CVE numbers.
+    ENRICH_CVES: bool = True
+
+    # Reverse proxies allowed to set X-Forwarded-For (comma-separated IPs or CIDRs)
+    TRUSTED_PROXIES: str = ""
 
     # Registration
     OPEN_REGISTRATION: bool = False
@@ -60,15 +63,20 @@ class Settings(BaseSettings):
     ENABLE_CLOUD_MODULES: bool = False
 
     # Tools execution
-    # When set, ToolRunner prefixes all commands with `docker exec -i <name>` so
-    # tool binaries are executed inside the dedicated tools container rather than
-    # the API container (which has no tools installed).
+    # Only the worker uses this. When set, every tool is started inside this container
+    # with `docker exec`.
     # Set to the exact container name: e.g. "drift-tools-1" or "deploy_tools_1"
     TOOLS_CONTAINER: str = ""
 
     @property
     def allowed_origins_list(self) -> list[str]:
         return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def placeholder_secrets(self) -> list[str]:
+        """Names of secrets still set to their published example value."""
+        names = ("SECRET_KEY", "JWT_SECRET", "VAULT_MASTER_KEY")
+        return [n for n in names if getattr(self, n).startswith("CHANGE_ME")]
 
     @property
     def is_production(self) -> bool:

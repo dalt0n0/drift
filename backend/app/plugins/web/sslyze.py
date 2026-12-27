@@ -1,4 +1,5 @@
 """sslyze: TLS/SSL configuration analyser."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,8 @@ class SslyzePlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=120,
         safe_mode_allowed=True,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -46,49 +49,70 @@ class SslyzePlugin(BasePlugin):
                 # Certificate info
                 cert_info = scan_result.get("certificate_info", {})
                 if cert_info:
-                    for deployment in cert_info.get("result", {}).get("certificate_deployments", []):
+                    for deployment in cert_info.get("result", {}).get(
+                        "certificate_deployments", []
+                    ):
                         leaf = deployment.get("received_certificate_chain", [{}])[0]
-                        findings.append({
-                            "type": "certificate",
-                            "host": f"{hostname}:{port}",
-                            "subject": leaf.get("subject", {}).get("rfc4514_string", ""),
-                            "not_after": leaf.get("not_valid_after", ""),
-                            "not_before": leaf.get("not_valid_before", ""),
-                            "issuer": leaf.get("issuer", {}).get("rfc4514_string", ""),
-                            "verified": deployment.get("verified_certificate_chain") is not None,
-                        })
+                        findings.append(
+                            {
+                                "type": "certificate",
+                                "host": f"{hostname}:{port}",
+                                "subject": leaf.get("subject", {}).get("rfc4514_string", ""),
+                                "not_after": leaf.get("not_valid_after", ""),
+                                "not_before": leaf.get("not_valid_before", ""),
+                                "issuer": leaf.get("issuer", {}).get("rfc4514_string", ""),
+                                "verified": deployment.get("verified_certificate_chain")
+                                is not None,
+                            }
+                        )
 
                 # Weak protocols
-                for proto in ("ssl_2_0_cipher_suites", "ssl_3_0_cipher_suites",
-                              "tls_1_0_cipher_suites", "tls_1_1_cipher_suites"):
+                for proto in (
+                    "ssl_2_0_cipher_suites",
+                    "ssl_3_0_cipher_suites",
+                    "tls_1_0_cipher_suites",
+                    "tls_1_1_cipher_suites",
+                ):
                     proto_result = scan_result.get(proto, {})
                     accepted = proto_result.get("result", {}).get("accepted_cipher_suites", [])
                     if accepted:
-                        findings.append({
-                            "type": "weak_protocol",
-                            "host": f"{hostname}:{port}",
-                            "protocol": proto.replace("_cipher_suites", "").replace("_", "."),
-                            "severity": "high",
-                            "ciphers_count": len(accepted),
-                        })
+                        findings.append(
+                            {
+                                "type": "weak_protocol",
+                                "host": f"{hostname}:{port}",
+                                "protocol": proto.replace("_cipher_suites", "").replace("_", "."),
+                                "severity": "high",
+                                "ciphers_count": len(accepted),
+                            }
+                        )
 
                 # Vulnerabilities (heartbleed, robot, etc.)
-                for vuln in ("heartbleed", "robot", "tls_compression", "tls_fallback_scsv",
-                             "openssl_ccs_injection", "session_renegotiation"):
+                for vuln in (
+                    "heartbleed",
+                    "robot",
+                    "tls_compression",
+                    "tls_fallback_scsv",
+                    "openssl_ccs_injection",
+                    "session_renegotiation",
+                ):
                     vuln_result = scan_result.get(vuln, {})
                     result_data = vuln_result.get("result", {})
-                    if result_data.get("is_vulnerable_to_heartbleed") or \
-                       result_data.get("robot_result") not in (None, "NOT_VULNERABLE_NO_ORACLE") or \
-                       result_data.get("supports_compression") or \
-                       result_data.get("is_vulnerable_to_ccs_injection") or \
-                       result_data.get("is_vulnerable_to_client_renegotiation_dos"):
-                        findings.append({
-                            "type": "vulnerability",
-                            "host": f"{hostname}:{port}",
-                            "name": vuln,
-                            "severity": "high",
-                            "detail": str(result_data),
-                        })
+                    if (
+                        result_data.get("is_vulnerable_to_heartbleed")
+                        or result_data.get("robot_result") not in (None, "NOT_VULNERABLE_NO_ORACLE")
+                        or result_data.get("supports_compression")
+                        or result_data.get("is_vulnerable_to_ccs_injection")
+                        or result_data.get("is_vulnerable_to_client_renegotiation_dos")
+                    ):
+                        findings.append(
+                            {
+                                "type": "vulnerability",
+                                "host": f"{hostname}:{port}",
+                                "name": vuln,
+                                "severity": "high",
+                                "detail": str(result_data),
+                            }
+                        )
 
         except (json.JSONDecodeError, AttributeError, KeyError):
             pass

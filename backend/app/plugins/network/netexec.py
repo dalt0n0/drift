@@ -1,4 +1,5 @@
 """NetExec (nxc): network service testing framework (successor to CrackMapExec)."""
+
 from __future__ import annotations
 
 import json
@@ -24,6 +25,7 @@ class NetExecPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=False,
+        target_form="host",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -64,18 +66,33 @@ class NetExecPlugin(BasePlugin):
 
             # Parse plain-text output: SMB 10.0.0.1 445 HOSTNAME [+] ...
             parts = clean.split()
-            if len(parts) >= 4 and parts[0] in ("SMB", "LDAP", "WINRM", "SSH", "FTP", "RDP", "MSSQL"):
-                severity = "high" if "[+]" in clean and "Pwn3d!" in clean else \
-                           "medium" if "[+]" in clean else "info"
-                findings.append({
-                    "type": "netexec_result",
-                    "protocol": parts[0],
-                    "ip": parts[1],
-                    "port": parts[2],
-                    "hostname": parts[3],
-                    "result": clean,
-                    "severity": severity,
-                    "admin": "Pwn3d!" in clean,
-                })
+            if len(parts) >= 4 and parts[0] in (
+                "SMB",
+                "LDAP",
+                "WINRM",
+                "SSH",
+                "FTP",
+                "RDP",
+                "MSSQL",
+            ):
+                severity = (
+                    "high"
+                    if "[+]" in clean and "Pwn3d!" in clean
+                    else "medium"
+                    if "[+]" in clean
+                    else "info"
+                )
+                findings.append(
+                    {
+                        "type": "netexec_result",
+                        "protocol": parts[0],
+                        "ip": parts[1],
+                        "port": parts[2],
+                        "hostname": parts[3],
+                        "result": clean,
+                        "severity": severity,
+                        "admin": "Pwn3d!" in clean,
+                    }
+                )
 
         return {"findings": findings, "total": len(findings)}

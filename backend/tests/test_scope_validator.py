@@ -1,4 +1,5 @@
 """Tests for scope validator — all hard-block ranges."""
+
 from __future__ import annotations
 
 import os

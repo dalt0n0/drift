@@ -1,5 +1,6 @@
 {% extends "reports/base.html.jinja2" %}
 {% block body %}
+{% macro prose(text) %}{% for part in text.split("\n\n") if part.strip() %}<p style="white-space:pre-line;">{{ part.strip() }}</p>{% endfor %}{% endmacro %}
 
 <!-- Cover -->
 <div class="cover">
@@ -9,7 +10,11 @@
   <div class="cover-meta">
     <strong>Client:</strong> {{ engagement.client_name }}<br>
     <strong>Classification:</strong> CONFIDENTIAL — RESTRICTED<br>
+    {% if signed %}<strong>Version:</strong> {{ signed.version }}<br>
+    <strong>Approved:</strong> {{ signed.by }}, {{ signed.at }}<br>
+    {% else %}<strong>Status:</strong> DRAFT<br>
     <strong>Report Date:</strong> {{ generated_at }}<br>
+    {% endif %}
     {% if engagement.start_date %}<strong>Assessment Period:</strong> {{ engagement.start_date }} — {{ engagement.end_date or "Ongoing" }}<br>{% endif %}
     <strong>Total Findings:</strong> {{ total_findings }}
   </div>
@@ -19,6 +24,12 @@
 <p style="font-size:8.5pt; color:#64748b; border:1px solid #e2e8f0; padding:0.75rem; border-radius:4px; margin-bottom:1rem;">
   RESTRICTED. This technical report contains detailed exploit information and must not be distributed beyond authorized personnel. All testing was conducted under written authorization.
 </p>
+
+{% if summary %}<h1>Summary</h1>
+{{ prose(summary) }}{% endif %}
+
+{% if methodology %}<h1>Methodology</h1>
+{{ prose(methodology) }}{% endif %}
 
 <!-- Statistics -->
 <h1>Finding Statistics</h1>
@@ -120,6 +131,9 @@
 {% else %}
 <p>No findings recorded for this engagement.</p>
 {% endfor %}
+
+{% if conclusion %}<h1>Conclusion</h1>
+{{ prose(conclusion) }}{% endif %}
 
 <!-- Scope -->
 <h1>Scope</h1>

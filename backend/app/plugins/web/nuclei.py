@@ -1,4 +1,5 @@
 """Nuclei: fast template-based vulnerability scanner."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,8 @@ class NucleiPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=900,
         safe_mode_allowed=False,
+        target_form="url",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -30,10 +33,13 @@ class NucleiPlugin(BasePlugin):
             "nuclei",
             "-jsonl",
             "-silent",
-            "-severity", severities,
+            "-severity",
+            severities,
         ]
         for target in targets:
             cmd.extend(["-u", target])
+        if inputs.get("rate"):
+            cmd.extend(["-rate-limit", str(inputs["rate"])])
         if inputs.get("templates"):
             cmd.extend(["-t", inputs["templates"]])
         if inputs.get("exclude_templates"):
@@ -49,23 +55,28 @@ class NucleiPlugin(BasePlugin):
             try:
                 data = json.loads(line)
                 info = data.get("info", {})
-                findings.append({
-                    "name": info.get("name", ""),
-                    "severity": info.get("severity", "info"),
-                    "matched_at": data.get("matched-at", ""),
-                    "template_id": data.get("template-id", ""),
-                    "type": data.get("type", ""),
-                    "host": data.get("host", ""),
-                    "ip": data.get("ip", ""),
-                    "description": info.get("description", ""),
-                    "reference": info.get("reference", []),
-                    "cvss_score": info.get("classification", {}).get("cvss-score"),
-                    "cve_id": info.get("classification", {}).get("cve-id", []),
-                    "tags": info.get("tags", []),
-                    "curl_command": data.get("curl-command", ""),
-                    "request": data.get("request", ""),
-                    "response": data.get("response", "")[:2000] if data.get("response") else "",
-                })
+                findings.append(
+                    {
+                        "name": info.get("name", ""),
+                        "severity": info.get("severity", "info"),
+                        "matched_at": data.get("matched-at", ""),
+                        "template_id": data.get("template-id", ""),
+                        "type": data.get("type", ""),
+                        "host": data.get("host", ""),
+                        "ip": data.get("ip", ""),
+                        "description": info.get("description", ""),
+                        "reference": info.get("reference", []),
+                        "cvss_score": info.get("classification", {}).get("cvss-score"),
+                        "cve_id": info.get("classification", {}).get("cve-id", []),
+                        "cvss_vector": info.get("classification", {}).get("cvss-metrics"),
+                        "cwe_id": info.get("classification", {}).get("cwe-id") or [],
+                        "remediation": info.get("remediation", ""),
+                        "tags": info.get("tags", []),
+                        "curl_command": data.get("curl-command", ""),
+                        "request": data.get("request", ""),
+                        "response": data.get("response", "")[:2000] if data.get("response") else "",
+                    }
+                )
             except (json.JSONDecodeError, AttributeError):
                 continue
 

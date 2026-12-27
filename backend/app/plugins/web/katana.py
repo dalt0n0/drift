@@ -1,4 +1,5 @@
 """katana: JS-aware web crawler for endpoint discovery."""
+
 from __future__ import annotations
 
 import json
@@ -21,6 +22,8 @@ class KatanaPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        target_form="url",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -31,14 +34,15 @@ class KatanaPlugin(BasePlugin):
             "katana",
             "-json",
             "-silent",
-            "-depth", str(depth),
+            "-depth",
+            str(depth),
+            "-field-scope",
+            "fqdn",  # stay on the target host, not the whole domain
             "-js-crawl",
             "-automatic-form-fill",
         ]
         for target in targets:
             cmd.extend(["-u", target])
-        if inputs.get("scope"):
-            cmd.extend(["-cs", inputs["scope"]])
         if inputs.get("rate_limit"):
             cmd.extend(["-rate-limit", str(inputs["rate_limit"])])
         return cmd
@@ -53,13 +57,15 @@ class KatanaPlugin(BasePlugin):
                 data = json.loads(line)
                 endpoint = data.get("endpoint", "")
                 if endpoint:
-                    urls.append({
-                        "url": endpoint,
-                        "method": data.get("request", {}).get("method", "GET"),
-                        "source": data.get("source", ""),
-                        "tag": data.get("tag", ""),
-                        "attribute": data.get("attribute", ""),
-                    })
+                    urls.append(
+                        {
+                            "url": endpoint,
+                            "method": data.get("request", {}).get("method", "GET"),
+                            "source": data.get("source", ""),
+                            "tag": data.get("tag", ""),
+                            "attribute": data.get("attribute", ""),
+                        }
+                    )
             except json.JSONDecodeError:
                 # Plain URL fallback
                 if line.startswith("http"):

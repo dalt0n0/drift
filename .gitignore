@@ -1,6 +1,9 @@
 # Secrets
 .env
 backend/.env
+# Local AI tool config, which can hold API keys
+opencode.json
+opencode.jsonc
 nginx/ssl/
 
 # Generated
@@ -42,3 +45,7 @@ clients/ts/dist/
 
 # Helm
 deploy/helm/charts/
+
+# Browser tests
+test-results/
+playwright-report/

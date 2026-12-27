@@ -4,7 +4,9 @@
 > Using this tool against systems you do not have written permission to test is illegal.
 > See [DISCLAIMER.md](DISCLAIMER.md).
 
-Open-source, web-based automated penetration testing platform. Drift wraps best-in-class open-source security tools (Nmap, Nuclei, Subfinder, ZAP, ffuf, and 28 more) behind a clean web UI with engagement management, real-time scan output, vulnerability correlation, and SOC 2-aligned audit logging.
+Open-source, web-based automated penetration testing platform. Drift wraps best-in-class open-source security tools (Nmap, Nuclei, Subfinder, ffuf and others) behind a web UI: engagements with an enforced scope and authorization, scans with live output, a review queue for findings, signed reports and a tamper-evident audit log.
+
+**Status:** early. The API, the worker and the UI are tested together, but with the scanners replaced by recorded or invented output. Try every tool against a target of your own before you rely on it: `docker compose … exec worker python -m app.cli check-tools` lists the ones that are missing.
 
 ---
 
@@ -30,11 +32,12 @@ Open-source, web-based automated penetration testing platform. Drift wraps best-
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | React 18 SPA (single `index.html`, CDN libs, no build step) |
-| Backend | FastAPI 0.111 + Python 3.11, async SQLAlchemy 2.x |
-| Task queue | Celery 5 + Redis 7 |
-| Database | PostgreSQL 16 |
-| Object storage | MinIO (S3-compatible) -- artifacts, evidence, reports, audit archive |
+| Frontend | React 18, TypeScript and Vite, served by nginx |
+| Backend | FastAPI + Python 3.11, async SQLAlchemy 2.x |
+| Scan worker | A separate service that takes runs from PostgreSQL. The only one that can start tools |
+| Database | PostgreSQL 16: all records, the scan queue and live output |
+| Rate limits | Redis 7 |
+| Object storage | MinIO (S3-compatible) -- tool output and authorization letters |
 | Auth | JWT (15 min) + rotating refresh tokens, TOTP MFA, API keys, RBAC |
 | Audit log | Hash-chained, tamper-evident, SOC 2 aligned |
 | Tools container | Kali-based Docker image with all security tools pre-installed |
@@ -93,6 +96,8 @@ curl http://localhost:8000/api/health
 # {"status":"ok","version":"0.1.0"}
 ```
 
+Open `http://<host>:3000` and sign in as `admin`.
+
 Log in:
 
 ```bash
@@ -132,13 +137,14 @@ python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).de
 | `ENVIRONMENT` | | `development` | Set to `production` to enable HSTS and disable debug endpoints. |
 | `DEBUG` | | `false` | `true` enables Swagger UI at `/api/docs`. Never true in production. |
 | `ALLOWED_ORIGINS` | | `http://localhost:3000` | Comma-separated CORS origins. |
-| `OPEN_REGISTRATION` | | `false` | `true` allows self-registration. Keep false in production. |
+| `OPEN_REGISTRATION` | | `false` | `true` allows self-registration with the lowest role (`client_readonly`). Keep false in production. |
+| `TRUSTED_PROXIES` | | `172.16.0.0/12` (Compose) | IPs or CIDRs of reverse proxies allowed to set `X-Forwarded-For`. Used for rate limits and audit entries. |
 
 ### Engagement & Scope
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ALLOW_RFC1918` | `false` | Set `true` to allow RFC-1918 private IPs in scope. **Off by default** -- all private ranges are hard-blocked to prevent internal network scanning. |
+| `ALLOW_RFC1918` | `false` | Set `true` so that a lead can allow private targets on individual engagements. **Off by default.** Both settings are needed. |
 | `ENABLE_CLOUD_MODULES` | `false` | Set `true` to enable cloud security assessment plugins (Prowler, ScoutSuite, CloudSploit). Requires cloud credentials configured separately. |
 
 ### Database
@@ -163,29 +169,29 @@ python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).de
 | `MINIO_ROOT_USER` | `drift` | MinIO admin username. |
 | `MINIO_ROOT_PASSWORD` | **required** | MinIO admin password. |
 | `MINIO_BUCKET_ARTIFACTS` | `artifacts` | Bucket for scan evidence and tool output. |
-| `MINIO_BUCKET_REPORTS` | `reports` | Bucket for generated PDF/HTML reports. |
-| `MINIO_BUCKET_AUDIT` | `audit-archive` | Bucket for WORM audit log archival. |
+| `MINIO_BUCKET_REPORTS` | `reports` | Not used: reports are generated on request. |
+| `MINIO_BUCKET_AUDIT` | `audit-archive` | Not used yet. |
 | `MINIO_SECURE` | `false` | Set `true` if MinIO is behind TLS. |
 
 ### Encryption
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `VAULT_MASTER_KEY` | Yes | 32-byte urlsafe-base64 key for AES-256-GCM field encryption (MFA secrets). |
+| `VAULT_MASTER_KEY` | Yes | 32-byte urlsafe-base64 key for AES-256-GCM field encryption (MFA secrets, vault, passwords given to scans). Back it up: without it they cannot be read. |
 
 ### Audit Log
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `AUDIT_LOG_PATH` | `/var/drift/audit/audit.jsonl` | Local JSONL mirror of the audit log. |
-| `AUDIT_RETENTION_DAYS` | `365` | Hot retention in days. |
+| `AUDIT_RETENTION_DAYS` | `365` | Not used yet: entries are never deleted. |
 
-### Celery (Task Queue)
+### Scan worker
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CELERY_BROKER_URL` | `redis://:...@redis:6379/1` | Celery broker URL. |
-| `CELERY_RESULT_BACKEND` | `redis://:...@redis:6379/2` | Celery result backend URL. |
+| `WORKER_CONCURRENCY` | `2` | Runs that one worker handles at the same time. Each engagement also has its own limit. |
+| `ENRICH_CVES` | `true` | Look up CVEs at NVD, FIRST and CISA. Only the CVE number is sent. |
 
 ---
 
@@ -195,11 +201,13 @@ python3 -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).de
 
 | Service | Internal port | Exposed | Description |
 |---------|--------------|---------|-------------|
-| `api` (FastAPI) | 8000 | 8000 | REST API + WebSocket |
+| `ui` (nginx) | 80 | 3000 | Web UI; passes `/api` and `/ws` on to the API |
+| `api` (FastAPI) | 8000 | 127.0.0.1:8000 | REST API + WebSocket |
+| `worker` | -- | -- | Runs scans. Has the Docker socket, serves no requests |
 | `db` (PostgreSQL 16) | 5432 | -- | Primary database |
-| `redis` (Redis 7) | 6379 | -- | Cache + Celery broker |
+| `redis` (Redis 7) | 6379 | -- | Rate limit counters |
 | `minio` (object storage) | 9000 | -- | Artifact/report storage |
-| `minio` console | 9001 | 9001 | MinIO web console |
+| `minio` console | 9001 | 127.0.0.1:9001 | MinIO web console |
 | `tools` (Kali-based) | -- | -- | Security tools container |
 
 ### Stop / restart
@@ -227,7 +235,7 @@ Or manually:
 
 ```bash
 DC="docker compose -f deploy/docker-compose.yml --env-file .env"
-git pull && $DC build api && $DC run --rm api alembic upgrade head && $DC up -d
+git pull && $DC build && $DC run --rm api alembic upgrade head && $DC up -d
 ```
 
 ### View logs
@@ -236,12 +244,12 @@ git pull && $DC build api && $DC run --rm api alembic upgrade head && $DC up -d
 DC="docker compose -f deploy/docker-compose.yml --env-file .env"
 $DC logs -f          # all services
 $DC logs -f api      # API only
-$DC logs -f tools    # tools container
+$DC logs -f worker   # scans
 ```
 
 ### MinIO console
 
-Navigate to `http://<host>:9001` -- log in with `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`.
+On the server itself, open `http://localhost:9001` (or use an SSH tunnel) and log in with `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`.
 
 ---
 
@@ -265,25 +273,23 @@ docker compose \
 
 ## Running Tests
 
-Tests use in-memory SQLite -- no running Postgres needed.
+The tests need an empty PostgreSQL database with `test` in its name. **Everything in it is deleted.**
 
 ```bash
+export TEST_DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/drift_test  # pragma: allowlist secret
+
 cd backend
 pip install -r requirements-dev.txt
+pytest tests/
 
-# Full suite with coverage
-pytest tests/ -v --cov=app --cov-report=term-missing
-
-# Individual test files
-pytest tests/test_auth.py -v
-pytest tests/test_scope_validator.py -v
-pytest tests/test_web_plugins.py -v
-pytest tests/test_network_plugins.py -v
-pytest tests/test_evidence.py -v
-
-# Coverage HTML report
-pytest tests/ --cov=app --cov-report=html
+cd ../clients/ts
+npm ci
+npm run lint && npm test
+npx playwright install chromium
+npm run e2e     # browser tests against the real API and worker
 ```
+
+Scanners are never started. To check real ones, see `scripts/run-e2e.sh`.
 
 ---
 
@@ -292,10 +298,10 @@ pytest tests/ --cov=app --cov-report=html
 | Role | Description |
 |------|-------------|
 | `admin` | Full access -- user management, audit log, all endpoints |
-| `lead` | Manage engagements, view all findings, list users |
-| `tester` | Create and run scans, manage findings |
-| `viewer` | Read-only across all engagements |
-| `client_readonly` | Redacted view of their own engagement only |
+| `lead` | Every engagement; confirms authorization letters, allows private targets, signs reports |
+| `tester` | Own engagements and those they were added to: scope, scans, findings, vault, reports |
+| `viewer` | Reads the engagements they were added to |
+| `client_readonly` | Downloads signed client reports of the engagements they were added to |
 
 Role hierarchy: `admin > lead > tester > viewer > client_readonly`
 
@@ -305,15 +311,17 @@ Users cannot elevate their own role. All role changes are audit-logged.
 
 ## Engagement Workflow
 
-1. **Create engagement** (`POST /api/engagements`) -- title, client name, start/end dates
-2. **Add scope** (`POST /api/engagements/{id}/scope`) -- CIDRs, domains, IPs, URLs, wildcards
-3. **Upload authorization letter** (`POST /api/engagements/{id}/authorization`) -- stored in MinIO, SHA-256 hashed
-4. **Confirm authorization** (`POST /api/engagements/{id}/confirm-authorization`) -- type "I HAVE AUTHORIZATION" to unlock intrusive modules
-5. **Dry run** (`POST /api/engagements/{id}/runs/dry-run`) -- validates scope + plugin order without executing anything
-6. **Create run** (`POST /api/engagements/{id}/runs`) -- select plugins, options; run is queued via Celery
-7. **Stream output** -- connect WebSocket at `ws://host:8000/ws/{engagement_id}?token=<jwt>` for live output
-8. **Review findings** -- findings land in the DB as tools complete; download artifacts from MinIO
-9. **Generate report** -- Phase 5 (coming): PDF/HTML/SARIF/CSV
+1. **Create an engagement** with its client and dates
+2. **Add the scope**: domains, wildcards, addresses, ranges and URLs. Put `!` in front of what must never be tested
+3. **Upload the authorization letter** with who signed it and until when it is valid. A lead confirms it. Until then only passive tools run
+4. **Add the team**, and the client if they should get the reports
+5. **Start a scan**: pick a goal or tools. The dialog shows the exact order and why a scan would be refused
+6. **Watch it live.** Tools also test what earlier ones discovered, as long as it is in scope. A stopped or failed scan continues from the last finished tool
+7. **Review findings.** What tools report is a suggestion until a person accepts it. Results from Nmap, Burp and Nessus can be imported
+8. **Retest** a finding with the same tool after the client fixed it
+9. **Write and approve the report.** It contains reviewed findings only. A lead's approval freezes a version, which clients can then download
+
+Completing or archiving an engagement deletes its stored credentials.
 
 ### Scope hard-blocks (enforced in all phases, cannot be overridden)
 
@@ -329,13 +337,21 @@ The following are always blocked regardless of scope items:
 | TLDs | `.gov`, `.mil` |
 | Cloud metadata domains | `metadata.google.internal`, `metadata.azure.com` |
 
-To allow RFC-1918 ranges (e.g., internal network pentest with explicit authorization): set `ALLOW_RFC1918=true` in `.env`.
+To test private ranges (for example, an authorized internal pentest), set `ALLOW_RFC1918=true` in `.env`, then have a lead or admin tick **Allow private addresses** when editing that engagement.
+
+How scope is applied:
+
+- Every target is checked when a run is requested and again just before each tool starts. Hard blocks also apply to the addresses a hostname resolves to.
+- A `domain` item covers its subdomains. A `url` item covers only that URL and the paths below it, not the whole host.
+- Exclusions always win. A CIDR that contains an excluded address is refused as a whole.
+- Runs are refused before the engagement's start date and after its end date.
+- Not covered: a tool resolves the hostname again itself, and may follow links or redirects. Use an egress firewall on the tools container if you need a hard guarantee.
 
 ---
 
 ## Modules
 
-Drift ships 33 built-in plugins across four categories. Cloud modules require `ENABLE_CLOUD_MODULES=true`.
+Drift ships 33 built-in plugins, of which some are marked experimental in the app: their output format has not been checked against a recorded run. `GET /api/modules` lists them all.
 
 ### Passive Recon (safe mode allowed)
 
@@ -411,111 +427,24 @@ Authorization: Bearer <access_token>
 Authorization: Bearer drk_<key>
 ```
 
-### Auth endpoints
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| POST | `/auth/login` | -- | Login; returns access token, sets refresh cookie |
-| POST | `/auth/refresh` | -- | Rotate refresh token |
-| POST | `/auth/logout` | any | Revoke current session |
-| POST | `/auth/logout-all` | any | Revoke all sessions |
-| POST | `/auth/register` | admin (prod) | Create user |
-| GET | `/auth/me` | any | Current user profile |
-| POST | `/auth/change-password` | any | Change password, invalidate all sessions |
-| POST | `/auth/mfa/setup` | any | Generate TOTP secret + provisioning URI |
-| POST | `/auth/mfa/confirm` | any | Enable MFA |
-| POST | `/auth/mfa/disable` | any | Disable MFA (requires current TOTP code) |
-| POST | `/auth/api-keys` | any | Create API key (raw shown once) |
-| GET | `/auth/api-keys` | any | List your API keys |
-| DELETE | `/auth/api-keys/{id}` | any | Revoke API key |
-
-### Users
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| GET | `/users/` | lead | List all users |
-| GET | `/users/{id}` | self or lead | Get user |
-| PATCH | `/users/{id}` | self (name/email) or admin (role/status) | Update user |
-| DELETE | `/users/{id}` | admin | Delete user |
-
-### Engagements
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| GET | `/engagements/` | viewer | List engagements |
-| POST | `/engagements/` | tester | Create engagement |
-| GET | `/engagements/{id}` | viewer | Get engagement |
-| PATCH | `/engagements/{id}` | tester | Update engagement |
-| DELETE | `/engagements/{id}` | lead | Delete engagement |
-| POST | `/engagements/{id}/authorization` | tester | Upload authorization letter |
-| POST | `/engagements/{id}/confirm-authorization` | tester | Confirm authorization (unlocks intrusive modules) |
-
-### Scope
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| GET | `/engagements/{id}/scope` | viewer | List scope items |
-| POST | `/engagements/{id}/scope` | tester | Add scope item |
-| POST | `/engagements/{id}/scope/batch` | tester | Add multiple scope items |
-| DELETE | `/engagements/{id}/scope/{item_id}` | tester | Remove scope item |
-
-### Runs
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| GET | `/engagements/{id}/runs` | viewer | List runs |
-| POST | `/engagements/{id}/runs` | tester | Create run (queues scan pipeline) |
-| POST | `/engagements/{id}/runs/dry-run` | tester | Validate without executing |
-| GET | `/runs/{run_id}` | viewer | Get run detail + status |
-| POST | `/runs/{run_id}/resume` | tester | Resume paused run |
-| POST | `/runs/{run_id}/cancel` | tester | Cancel running scan |
-
-### Modules
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| GET | `/modules/` | viewer | List all registered plugins with manifests |
-| GET | `/modules/{name}` | viewer | Get plugin manifest by name |
-
-### Audit Log
-
-| Method | Path | Min role | Description |
-|--------|------|----------|-------------|
-| GET | `/audit/` | admin | Paginated, filterable audit log |
-| GET | `/audit/verify` | admin | Verify hash chain integrity |
-| GET | `/audit/export?format=json\|csv` | admin | Export full audit log |
-
-### System
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/health` | Health check (unauthenticated) |
-| GET | `/api/openapi.json` | OpenAPI 3.1 spec |
+All endpoints, their parameters and answers are described at `/api/docs` when `DEBUG=true`, and in [`clients/ts/openapi.json`](clients/ts/openapi.json). The role each one needs is listed, and tested, in [`backend/tests/test_access.py`](backend/tests/test_access.py).
 
 ---
 
 ## WebSocket
 
-Real-time scan output is streamed over WebSocket:
+`ws://<host>/ws/runs/{run_id}?after=0` sends a run's output from the beginning and then follows it until it ends. Offer two subprotocols, `drift` and a JWT access token, so that the token stays out of URLs and logs:
 
+```js
+new WebSocket(url, ['drift', accessToken])
 ```
-ws://host:8000/ws/{engagement_id}?token=<jwt_access_token>
-```
-
-Authenticate with a JWT access token as a query parameter (cookie auth is not supported for WS).
-
-### Event types
 
 ```json
-{"type": "output",   "tool": "nuclei", "line": "..."}
-{"type": "progress", "tool": "nmap",   "status": "running",   "command": "nmap"}
-{"type": "progress", "tool": "nmap",   "status": "completed", "duration": 12.3, "findings_count": 5}
-{"type": "finding",  "tool": "nuclei", "severity": "high",    "name": "...",    "matched_at": "..."}
-{"type": "error",    "tool": "ffuf",   "message": "timeout"}
-{"type": "done",     "run_id": "..."}
+{"type": "events", "events": [{"id": 41, "step": "nuclei", "kind": "output", "text": "...", "created_at": "..."}]}
+{"type": "run", "run": {"id": "...", "status": "running", "checkpoint": {}}}
 ```
 
-Messages are published by Celery workers to Redis pub/sub (`engagement:{id}:stream`) and forwarded to all connected WebSocket clients for that engagement.
+`kind` is `output`, `status` or `error`. To reconnect, pass the last `id` as `after`.
 
 ---
 
@@ -535,22 +464,20 @@ Checklist before go-live:
 - [ ] `ENVIRONMENT=production` (enables HSTS, disables docs)
 - [ ] `DEBUG=false`
 - [ ] `ALLOWED_ORIGINS` set to your actual domain only
-- [ ] Nginx or existing reverse proxy in front with valid TLS cert
-- [ ] MinIO port 9001 not exposed publicly
-- [ ] MinIO object lock (WORM) enabled on `audit-archive` bucket
+- [ ] A reverse proxy with a valid TLS certificate in front of the `ui` service. In production mode browsers only keep the session over HTTPS
 - [ ] Firewall: only ports 80/443 open externally
-- [ ] Backups configured for PostgreSQL volume (`pgdata`)
+- [ ] Backups of the PostgreSQL and MinIO volumes, and of `VAULT_MASTER_KEY`
 - [ ] `ALLOW_RFC1918=false` unless explicitly needed for internal testing
 
 Security controls active in all environments:
 
 - Argon2id password hashing (64 MB RAM, 3 iterations, 4 lanes)
-- 5-failure brute-force lockout per username+IP per 15 minutes
+- 5-failure brute-force lockout per username per 15 minutes
+- Rate limits per client address: 10 logins and 20 run requests a minute, 300 requests a minute per endpoint
 - Rotating refresh tokens (httpOnly, Secure, SameSite=Strict)
-- AES-256-GCM field encryption for sensitive data (MFA secrets)
-- Hash-chained audit log -- tamper detection via `GET /api/audit/verify`
+- AES-256-GCM encryption of MFA secrets, stored credentials and passwords given to scans
+- Hash-chained audit log -- checked daily by the worker, and on demand on the audit screen or with `python -m app.cli verify-audit`
 - `X-Frame-Options: DENY`, CSP, `X-Content-Type-Options` on all responses
-- Rate limiting via slowapi (100 req/min general, 10 req/min auth)
 - Scope hard-blocks enforced before any tool execution
 
 ---

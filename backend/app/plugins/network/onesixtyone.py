@@ -1,16 +1,25 @@
 """onesixtyone: fast SNMP community string brute-forcer."""
+
 from __future__ import annotations
 
 import re
-import tempfile
-import os
 
 from app.plugins.base import BasePlugin
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
-_DEFAULT_COMMUNITIES = ["public", "private", "community", "manager", "admin",
-                        "secret", "cisco", "default", "snmp", "monitor"]
+_DEFAULT_COMMUNITIES = [
+    "public",
+    "private",
+    "community",
+    "manager",
+    "admin",
+    "secret",
+    "cisco",
+    "default",
+    "snmp",
+    "monitor",
+]
 
 # Output line: 10.0.0.1 [public] Hardware: ...
 _LINE_RE = re.compile(r"^(\S+)\s+\[([^\]]+)\]\s+(.*)")
@@ -29,23 +38,18 @@ class OnesixtyonePlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=120,
         safe_mode_allowed=False,
+        target_form="host",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
         targets = inputs.get("targets", [])
-        communities = inputs.get("communities", _DEFAULT_COMMUNITIES)
-
-        # Write communities to temp file (onesixtyone reads from file)
-        comm_file = inputs.get("_comm_file", "/tmp/onesixtyone_communities.txt")
-        try:
-            with open(comm_file, "w") as f:
-                f.write("\n".join(communities))
-        except OSError:
-            comm_file = "/dev/stdin"
-
-        cmd = ["onesixtyone", "-c", comm_file, "-w", "100"]
+        # Community strings are sent on stdin; see build_stdin.
+        cmd = ["onesixtyone", "-c", "/dev/stdin", "-w", "100"]
         cmd.extend(targets)
         return cmd
+
+    def build_stdin(self, inputs: dict) -> str:
+        return "\n".join(inputs.get("communities", _DEFAULT_COMMUNITIES)) + "\n"
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
@@ -57,13 +61,15 @@ class OnesixtyonePlugin(BasePlugin):
             if m:
                 ip, community, sysDescr = m.group(1), m.group(2), m.group(3)
                 is_default = community.lower() in [c.lower() for c in _DEFAULT_COMMUNITIES]
-                findings.append({
-                    "type": "snmp_community",
-                    "ip": ip,
-                    "community": community,
-                    "sysDescr": sysDescr,
-                    "severity": "critical" if is_default else "high",
-                    "detail": f"SNMP community '{community}' accepted on {ip}",
-                })
+                findings.append(
+                    {
+                        "type": "snmp_community",
+                        "ip": ip,
+                        "community": community,
+                        "sysDescr": sysDescr,
+                        "severity": "critical" if is_default else "high",
+                        "detail": f"SNMP community '{community}' accepted on {ip}",
+                    }
+                )
 
         return {"findings": findings, "total": len(findings)}

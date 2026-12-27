@@ -6,6 +6,7 @@ Requires the full stack + e2e targets (see conftest.py).
 Each test creates an engagement, adds Juice Shop as a scope target,
 triggers a plugin run, and asserts on findings / artifacts produced.
 """
+
 from __future__ import annotations
 
 import time
@@ -14,7 +15,7 @@ import uuid
 import httpx
 import pytest
 
-from .conftest import DRIFT_API, JUICESHOP_URL
+from .conftest import JUICESHOP_URL
 
 _POLL_INTERVAL = 5
 _RUN_TIMEOUT = 300  # seconds
@@ -35,22 +36,26 @@ def _poll_run(api: httpx.Client, engagement_id: str, run_id: str) -> dict:
 @pytest.fixture(scope="module")
 def juiceshop_engagement(api: httpx.Client) -> dict:
     name = f"e2e-juiceshop-{uuid.uuid4().hex[:8]}"
-    r = api.post("/api/engagements", json={
-        "name": name,
-        "description": "E2E scan of OWASP Juice Shop",
-        "target": "localhost",
-    })
+    r = api.post(
+        "/api/engagements",
+        json={
+            "name": name,
+            "description": "E2E scan of OWASP Juice Shop",
+            "target": "localhost",
+        },
+    )
     assert r.status_code in (200, 201), r.text
     eng = r.json()
 
     # Add Juice Shop as an allowed scope target
-    host = JUICESHOP_URL.removeprefix("http://").removeprefix("https://").split(":")[0]
-    port = JUICESHOP_URL.split(":")[-1] if ":" in JUICESHOP_URL.removeprefix("http://") else "80"
-    api.post(f"/api/engagements/{eng['id']}/scope", json={
-        "type": "url",
-        "value": JUICESHOP_URL,
-        "notes": "E2E Juice Shop target",
-    })
+    api.post(
+        f"/api/engagements/{eng['id']}/scope",
+        json={
+            "type": "url",
+            "value": JUICESHOP_URL,
+            "notes": "E2E Juice Shop target",
+        },
+    )
 
     return eng
 
@@ -88,10 +93,13 @@ class TestHttpxPlugin:
     @pytest.fixture(scope="class")
     def httpx_run(self, api: httpx.Client, juiceshop_engagement: dict) -> dict:
         eng_id = juiceshop_engagement["id"]
-        r = api.post(f"/api/engagements/{eng_id}/runs", json={
-            "plugin": "httpx_probe",
-            "params": {"target": JUICESHOP_URL},
-        })
+        r = api.post(
+            f"/api/engagements/{eng_id}/runs",
+            json={
+                "plugin": "httpx_probe",
+                "params": {"target": JUICESHOP_URL},
+            },
+        )
         assert r.status_code in (200, 201, 202), r.text
         run_id = r.json()["id"]
         return _poll_run(api, eng_id, run_id)
@@ -114,10 +122,13 @@ class TestNmapPlugin:
     def nmap_run(self, api: httpx.Client, juiceshop_engagement: dict) -> dict:
         eng_id = juiceshop_engagement["id"]
         host = JUICESHOP_URL.removeprefix("http://").split(":")[0]
-        r = api.post(f"/api/engagements/{eng_id}/runs", json={
-            "plugin": "nmap_scan",
-            "params": {"target": host, "ports": "3000,80,443", "flags": "-sV -T4"},
-        })
+        r = api.post(
+            f"/api/engagements/{eng_id}/runs",
+            json={
+                "plugin": "nmap_scan",
+                "params": {"target": host, "ports": "3000,80,443", "flags": "-sV -T4"},
+            },
+        )
         assert r.status_code in (200, 201, 202), r.text
         run_id = r.json()["id"]
         return _poll_run(api, eng_id, run_id)
@@ -136,14 +147,17 @@ class TestNucleiPlugin:
     @pytest.fixture(scope="class")
     def nuclei_run(self, api: httpx.Client, juiceshop_engagement: dict) -> dict:
         eng_id = juiceshop_engagement["id"]
-        r = api.post(f"/api/engagements/{eng_id}/runs", json={
-            "plugin": "nuclei_scan",
-            "params": {
-                "target": JUICESHOP_URL,
-                "tags": "tech,http,headers",
-                "severity": "info,low",
+        r = api.post(
+            f"/api/engagements/{eng_id}/runs",
+            json={
+                "plugin": "nuclei_scan",
+                "params": {
+                    "target": JUICESHOP_URL,
+                    "tags": "tech,http,headers",
+                    "severity": "info,low",
+                },
             },
-        })
+        )
         assert r.status_code in (200, 201, 202), r.text
         run_id = r.json()["id"]
         return _poll_run(api, eng_id, run_id)
@@ -166,13 +180,16 @@ class TestNucleiPlugin:
 class TestFindingWorkflow:
     def test_create_manual_finding(self, api: httpx.Client, juiceshop_engagement: dict):
         eng_id = juiceshop_engagement["id"]
-        r = api.post(f"/api/engagements/{eng_id}/findings", json={
-            "title": "Missing Content-Security-Policy header",
-            "description": "The application does not set a Content-Security-Policy header.",
-            "severity": "medium",
-            "target": JUICESHOP_URL,
-            "evidence": "Confirmed via curl -I response headers.",
-        })
+        r = api.post(
+            f"/api/engagements/{eng_id}/findings",
+            json={
+                "title": "Missing Content-Security-Policy header",
+                "description": "The application does not set a Content-Security-Policy header.",
+                "severity": "medium",
+                "target": JUICESHOP_URL,
+                "evidence": "Confirmed via curl -I response headers.",
+            },
+        )
         assert r.status_code in (200, 201), r.text
         finding = r.json()
         assert finding["severity"] == "medium"

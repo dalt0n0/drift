@@ -9,6 +9,7 @@ data:
   DEBUG: {{ .Values.config.debug | quote }}
   OPEN_REGISTRATION: {{ .Values.config.openRegistration | quote }}
   ALLOWED_ORIGINS: {{ .Values.config.allowedOrigins | quote }}
+  TRUSTED_PROXIES: {{ .Values.config.trustedProxies | quote }}
   ALLOW_RFC1918: {{ .Values.config.allowRfc1918 | quote }}
   ENABLE_CLOUD_MODULES: {{ .Values.config.enableCloudModules | quote }}
   AUDIT_LOG_PATH: {{ .Values.config.auditLogPath | quote }}

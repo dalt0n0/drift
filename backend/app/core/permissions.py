@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import IntEnum
+from typing import Literal, get_args
 
 from fastapi import HTTPException, status
 
@@ -13,15 +14,10 @@ class Role(IntEnum):
     admin = 5
 
 
-ROLE_LABELS = {
-    Role.client_readonly: "client_readonly",
-    Role.viewer: "viewer",
-    Role.tester: "tester",
-    Role.lead: "lead",
-    Role.admin: "admin",
-}
+# The one list of roles, lowest first. The UI's types are generated from it.
+RoleName = Literal["client_readonly", "viewer", "tester", "lead", "admin"]
 
-LABEL_TO_ROLE: dict[str, Role] = {v: k for k, v in ROLE_LABELS.items()}
+LABEL_TO_ROLE: dict[str, Role] = {name: Role[name] for name in get_args(RoleName)}
 
 
 def role_from_str(label: str) -> Role:

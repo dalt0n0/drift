@@ -1,4 +1,5 @@
 """httpx: fast HTTP probing and technology detection."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -19,6 +20,7 @@ class HttpxPlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -31,14 +33,20 @@ class HttpxPlugin(BasePlugin):
             "-title",
             "-tech-detect",
             "-content-length",
-            "-follow-redirects",
-            "-threads", "50",
+            "-follow-host-redirects",  # never follow a redirect off the scoped host
+            "-threads",
+            "50",
         ]
+        if inputs.get("rate"):
+            cmd.extend(["-rate-limit", str(inputs["rate"])])
         if len(targets) == 1:
             cmd.extend(["-u", targets[0]])
         else:
             cmd.extend(["-l", "/dev/stdin"])
         return cmd
+
+    def build_stdin(self, inputs: dict) -> str:
+        return "\n".join(inputs.get("targets", [])) + "\n"
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         import json
@@ -50,18 +58,20 @@ class HttpxPlugin(BasePlugin):
                 continue
             try:
                 data = json.loads(line)
-                services.append({
-                    "url": data.get("url", ""),
-                    "status_code": data.get("status_code", 0),
-                    "title": data.get("title", ""),
-                    "tech": data.get("tech", []),
-                    "content_length": data.get("content_length", 0),
-                    "webserver": data.get("webserver", ""),
-                    "host": data.get("host", ""),
-                    "port": data.get("port", ""),
-                    "scheme": data.get("scheme", ""),
-                    "final_url": data.get("final_url", ""),
-                })
+                services.append(
+                    {
+                        "url": data.get("url", ""),
+                        "status_code": data.get("status_code", 0),
+                        "title": data.get("title", ""),
+                        "tech": data.get("tech", []),
+                        "content_length": data.get("content_length", 0),
+                        "webserver": data.get("webserver", ""),
+                        "host": data.get("host", ""),
+                        "port": data.get("port", ""),
+                        "scheme": data.get("scheme", ""),
+                        "final_url": data.get("final_url", ""),
+                    }
+                )
             except json.JSONDecodeError:
                 continue
 

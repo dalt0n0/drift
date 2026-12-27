@@ -1,4 +1,5 @@
 """RustScan: fast port scanner that feeds results to Nmap."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -19,14 +20,18 @@ class RustScanPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=False,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
         targets = inputs.get("targets", [])
         cmd = [
             "rustscan",
-            "--batch-size", str(inputs.get("batch_size", "4500")),
-            "--timeout", str(inputs.get("connect_timeout", "3000")),
+            "--batch-size",
+            str(inputs.get("batch_size", "4500")),
+            "--timeout",
+            str(inputs.get("connect_timeout", "3000")),
             "--greppable",
         ]
 
@@ -51,11 +56,13 @@ class RustScanPlugin(BasePlugin):
                 if ":" in addr_port:
                     parts = addr_port.rsplit(":", 1)
                     try:
-                        ports.append({
-                            "ip": parts[0],
-                            "port": int(parts[1]),
-                            "protocol": "tcp",
-                        })
+                        ports.append(
+                            {
+                                "ip": parts[0],
+                                "port": int(parts[1]),
+                                "protocol": "tcp",
+                            }
+                        )
                     except (ValueError, IndexError):
                         continue
             # Alternative format: "ip -> [port1, port2]"
@@ -67,11 +74,13 @@ class RustScanPlugin(BasePlugin):
                     for p in port_str.split(","):
                         p = p.strip()
                         if p.isdigit():
-                            ports.append({
-                                "ip": ip,
-                                "port": int(p),
-                                "protocol": "tcp",
-                            })
+                            ports.append(
+                                {
+                                    "ip": ip,
+                                    "port": int(p),
+                                    "protocol": "tcp",
+                                }
+                            )
 
         return {
             "ports": ports,

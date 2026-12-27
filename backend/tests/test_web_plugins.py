@@ -1,16 +1,15 @@
 """Tests for Phase 4 web testing plugins."""
+
 from __future__ import annotations
 
 import json
 import sys
 import types
-from unittest.mock import MagicMock, patch
-
-import pytest
 
 # ---------------------------------------------------------------------------
 # Minimal stub imports so we can import plugin modules without full app stack
 # ---------------------------------------------------------------------------
+
 
 def _stub_module(name: str) -> types.ModuleType:
     mod = types.ModuleType(name)
@@ -20,9 +19,15 @@ def _stub_module(name: str) -> types.ModuleType:
 
 def _ensure_stubs() -> None:
     stubs = [
-        "structlog", "minio", "app", "app.config", "app.plugins",
-        "app.plugins.manifest", "app.plugins.tool_runner",
-        "app.plugins.rate_limiter", "app.plugins.scope_guard",
+        "structlog",
+        "minio",
+        "app",
+        "app.config",
+        "app.plugins",
+        "app.plugins.manifest",
+        "app.plugins.tool_runner",
+        "app.plugins.rate_limiter",
+        "app.plugins.scope_guard",
         "app.plugins.base",
     ]
     for s in stubs:
@@ -68,27 +73,41 @@ def _ensure_stubs() -> None:
     # BasePlugin stub
     base_mod = sys.modules["app.plugins.base"]
     if not hasattr(base_mod, "BasePlugin"):
+
         class BasePlugin:
             manifest = None
+
             def __init__(self, rate_limiter=None):
                 pass
+
         base_mod.BasePlugin = BasePlugin
 
     # scope_guard stub (no-op decorator)
     sg_mod = sys.modules["app.plugins.scope_guard"]
     if not hasattr(sg_mod, "scope_guard"):
+
         def scope_guard(fn):
             return fn
+
         sg_mod.scope_guard = scope_guard
 
     # structlog stub
     sl = sys.modules["structlog"]
     if not hasattr(sl, "get_logger"):
+
         class _Logger:
-            def debug(self, *a, **kw): pass
-            def info(self, *a, **kw): pass
-            def warning(self, *a, **kw): pass
-            def error(self, *a, **kw): pass
+            def debug(self, *a, **kw):
+                pass
+
+            def info(self, *a, **kw):
+                pass
+
+            def warning(self, *a, **kw):
+                pass
+
+            def error(self, *a, **kw):
+                pass
+
         sl.get_logger = lambda *a, **kw: _Logger()
 
 
@@ -98,13 +117,13 @@ _ensure_stubs()
 # Import plugins (after stubs are in place)
 # ---------------------------------------------------------------------------
 
-from app.plugins.manifest import PluginManifest  # noqa: E402
 from app.plugins.tool_runner import ToolResult  # noqa: E402
 
 
 def _import_plugin(module_path: str, cls_name: str):
     """Import a plugin class, injecting stubs as needed."""
     import importlib
+
     mod = importlib.import_module(module_path)
     return getattr(mod, cls_name)
 
@@ -113,6 +132,7 @@ def _import_plugin(module_path: str, cls_name: str):
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def make_result(stdout: str = "", exit_code: int = 0) -> ToolResult:
     return ToolResult(stdout=stdout, stderr="", exit_code=exit_code)
 
@@ -120,6 +140,7 @@ def make_result(stdout: str = "", exit_code: int = 0) -> ToolResult:
 # ---------------------------------------------------------------------------
 # Nuclei
 # ---------------------------------------------------------------------------
+
 
 class TestNucleiPlugin:
     def setup_method(self):
@@ -139,7 +160,7 @@ class TestNucleiPlugin:
         assert "nuclei" in cmd
         assert "-u" in cmd
         assert "https://example.com" in cmd
-        assert "-json" in cmd
+        assert "-jsonl" in cmd
 
     def test_build_command_multiple_targets(self):
         p = self.Plugin()
@@ -171,11 +192,13 @@ class TestNucleiPlugin:
 
     def test_parse_output_invalid_json_lines_skipped(self):
         p = self.Plugin()
-        stdout = "not json\n" + json.dumps({
-            "template-id": "x",
-            "info": {"name": "X", "severity": "low"},
-            "matched-at": "http://x.com",
-        })
+        stdout = "not json\n" + json.dumps(
+            {
+                "template-id": "x",
+                "info": {"name": "X", "severity": "low"},
+                "matched-at": "http://x.com",
+            }
+        )
         parsed = p.parse_output(make_result(stdout), {})
         assert parsed["total"] == 1
 
@@ -183,6 +206,7 @@ class TestNucleiPlugin:
 # ---------------------------------------------------------------------------
 # ZAP
 # ---------------------------------------------------------------------------
+
 
 class TestZAPPlugin:
     def setup_method(self):
@@ -209,16 +233,20 @@ class TestZAPPlugin:
     def test_parse_output_zap_json(self):
         p = self.Plugin()
         report = {
-            "site": [{
-                "alerts": [{
-                    "name": "X-Frame-Options Header Not Set",
-                    "riskcode": "2",
-                    "confidence": "2",
-                    "desc": "desc",
-                    "solution": "Add header",
-                    "instances": [{"uri": "http://x.com", "method": "GET", "evidence": ""}],
-                }]
-            }]
+            "site": [
+                {
+                    "alerts": [
+                        {
+                            "name": "X-Frame-Options Header Not Set",
+                            "riskcode": "2",
+                            "confidence": "2",
+                            "desc": "desc",
+                            "solution": "Add header",
+                            "instances": [{"uri": "http://x.com", "method": "GET", "evidence": ""}],
+                        }
+                    ]
+                }
+            ]
         }
         parsed = p.parse_output(make_result(json.dumps(report)), {})
         assert parsed["total"] == 1
@@ -233,6 +261,7 @@ class TestZAPPlugin:
 # ---------------------------------------------------------------------------
 # ffuf
 # ---------------------------------------------------------------------------
+
 
 class TestFfufPlugin:
     def setup_method(self):
@@ -249,18 +278,25 @@ class TestFfufPlugin:
         assert "ffuf" in cmd
         assert "-u" in cmd
         assert "FUZZ" in " ".join(cmd)
-        assert "-of" in cmd
+        assert "-json" in cmd  # one result per line on stdout
 
     def test_parse_output_json(self):
         p = self.Plugin()
         output = {
             "results": [
-                {"url": "https://example.com/admin", "status": 200, "length": 1234,
-                 "words": 10, "lines": 5, "content-type": "text/html",
-                 "input": {"FUZZ": "admin"}, "redirectlocation": ""},
+                {
+                    "url": "https://example.com/admin",
+                    "status": 200,
+                    "length": 1234,
+                    "words": 10,
+                    "lines": 5,
+                    "content-type": "text/html",
+                    "input": {"FUZZ": "admin"},
+                    "redirectlocation": "",
+                },
             ]
         }
-        parsed = p.parse_output(make_result(json.dumps(output)), {})
+        parsed = p.parse_output(make_result(json.dumps(output["results"][0])), {})
         assert parsed["total"] == 1
         assert parsed["findings"][0]["status"] == 200
 
@@ -273,6 +309,7 @@ class TestFfufPlugin:
 # ---------------------------------------------------------------------------
 # katana
 # ---------------------------------------------------------------------------
+
 
 class TestKatanaPlugin:
     def setup_method(self):
@@ -294,8 +331,13 @@ class TestKatanaPlugin:
 
     def test_parse_output_json(self):
         p = self.Plugin()
-        line = json.dumps({"endpoint": "https://example.com/api", "source": "katana",
-                           "request": {"method": "GET"}})
+        line = json.dumps(
+            {
+                "endpoint": "https://example.com/api",
+                "source": "katana",
+                "request": {"method": "GET"},
+            }
+        )
         parsed = p.parse_output(make_result(line), {})
         assert parsed["total"] == 1
         assert parsed["urls"][0]["url"] == "https://example.com/api"
@@ -309,6 +351,7 @@ class TestKatanaPlugin:
 # ---------------------------------------------------------------------------
 # gobuster
 # ---------------------------------------------------------------------------
+
 
 class TestGobusterPlugin:
     def setup_method(self):
@@ -328,9 +371,7 @@ class TestGobusterPlugin:
     def test_parse_output(self):
         p = self.Plugin()
         stdout = "/admin (Status: 200) [Size: 4321]\n/login (Status: 301) [Size: 0]"
-        parsed = p.parse_output(
-            make_result(stdout), {"targets": ["https://example.com"]}
-        )
+        parsed = p.parse_output(make_result(stdout), {"targets": ["https://example.com"]})
         assert parsed["total"] == 2
         assert parsed["findings"][0]["path"] == "/admin"
         assert parsed["findings"][0]["status"] == 200
@@ -340,6 +381,7 @@ class TestGobusterPlugin:
 # ---------------------------------------------------------------------------
 # sslyze
 # ---------------------------------------------------------------------------
+
 
 class TestSslyzePlugin:
     def setup_method(self):
@@ -361,14 +403,18 @@ class TestSslyzePlugin:
     def test_parse_output_weak_protocol(self):
         p = self.Plugin()
         data = {
-            "server_scan_results": [{
-                "server_location": {"hostname": "example.com", "port": 443},
-                "scan_result": {
-                    "tls_1_0_cipher_suites": {
-                        "result": {"accepted_cipher_suites": [{"cipher_suite": {"name": "RC4-SHA"}}]}
-                    }
-                },
-            }]
+            "server_scan_results": [
+                {
+                    "server_location": {"hostname": "example.com", "port": 443},
+                    "scan_result": {
+                        "tls_1_0_cipher_suites": {
+                            "result": {
+                                "accepted_cipher_suites": [{"cipher_suite": {"name": "RC4-SHA"}}]
+                            }
+                        }
+                    },
+                }
+            ]
         }
         parsed = p.parse_output(make_result(json.dumps(data)), {})
         assert parsed["total"] >= 1
@@ -380,6 +426,7 @@ class TestSslyzePlugin:
 # ---------------------------------------------------------------------------
 # testssl
 # ---------------------------------------------------------------------------
+
 
 class TestTestsslPlugin:
     def setup_method(self):
@@ -401,10 +448,24 @@ class TestTestsslPlugin:
     def test_parse_output_filters_ok(self):
         p = self.Plugin()
         entries = [
-            {"id": "TLS1", "ip": "1.2.3.4", "port": "443", "finding": "TLSv1.0 offered",
-             "severity": "MEDIUM", "cve": "", "cwe": ""},
-            {"id": "cert_ok", "ip": "1.2.3.4", "port": "443", "finding": "yes",
-             "severity": "OK", "cve": "", "cwe": ""},
+            {
+                "id": "TLS1",
+                "ip": "1.2.3.4",
+                "port": "443",
+                "finding": "TLSv1.0 offered",
+                "severity": "MEDIUM",
+                "cve": "",
+                "cwe": "",
+            },
+            {
+                "id": "cert_ok",
+                "ip": "1.2.3.4",
+                "port": "443",
+                "finding": "yes",
+                "severity": "OK",
+                "cve": "",
+                "cwe": "",
+            },
         ]
         parsed = p.parse_output(make_result(json.dumps(entries)), {})
         assert parsed["total"] == 1
@@ -414,6 +475,7 @@ class TestTestsslPlugin:
 # ---------------------------------------------------------------------------
 # feroxbuster
 # ---------------------------------------------------------------------------
+
 
 class TestFeroxbusterPlugin:
     def setup_method(self):
@@ -427,9 +489,18 @@ class TestFeroxbusterPlugin:
     def test_parse_output_jsonl(self):
         p = self.Plugin()
         lines = [
-            json.dumps({"type": "response", "url": "https://example.com/admin",
-                        "status": 200, "content_length": 100, "word_count": 10,
-                        "line_count": 5, "method": "GET", "extension": ""}),
+            json.dumps(
+                {
+                    "type": "response",
+                    "url": "https://example.com/admin",
+                    "status": 200,
+                    "content_length": 100,
+                    "word_count": 10,
+                    "line_count": 5,
+                    "method": "GET",
+                    "extension": "",
+                }
+            ),
             json.dumps({"type": "summary"}),
         ]
         parsed = p.parse_output(make_result("\n".join(lines)), {})
@@ -440,6 +511,7 @@ class TestFeroxbusterPlugin:
 # ---------------------------------------------------------------------------
 # wapiti
 # ---------------------------------------------------------------------------
+
 
 class TestWapitiPlugin:
     def setup_method(self):
@@ -456,9 +528,15 @@ class TestWapitiPlugin:
         data = {
             "vulnerabilities": {
                 "SQL Injection": [
-                    {"level": 3, "path": "/search", "parameter": "q",
-                     "info": "SQL injection detected", "http_request": "GET /search?q=' HTTP/1.1",
-                     "curl_command": "curl ...", "wstg": ["WSTG-INPV-05"]},
+                    {
+                        "level": 3,
+                        "path": "/search",
+                        "parameter": "q",
+                        "info": "SQL injection detected",
+                        "http_request": "GET /search?q=' HTTP/1.1",
+                        "curl_command": "curl ...",
+                        "wstg": ["WSTG-INPV-05"],
+                    },
                 ]
             }
         }
@@ -472,6 +550,7 @@ class TestWapitiPlugin:
 # nikto
 # ---------------------------------------------------------------------------
 
+
 class TestNiktoPlugin:
     def setup_method(self):
         self.Plugin = _import_plugin("app.plugins.web.nikto", "NiktoPlugin")
@@ -483,12 +562,8 @@ class TestNiktoPlugin:
 
     def test_parse_output_json(self):
         p = self.Plugin()
-        data = {
-            "vulnerabilities": [
-                {"id": "123", "OSVDB": "OSVDB-0", "method": "GET",
-                 "url": "/", "msg": "Server version disclosed"},
-            ]
-        }
-        parsed = p.parse_output(make_result(json.dumps(data)), {})
+        output = "+ Target IP: 203.0.113.1\n+ /admin/: Server version disclosed (OSVDB-123)\n"
+        parsed = p.parse_output(make_result(output), {})
         assert parsed["total"] == 1
+        assert parsed["findings"][0]["path"] == "/admin/"
         assert "Server version" in parsed["findings"][0]["msg"]

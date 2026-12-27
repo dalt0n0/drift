@@ -11,6 +11,7 @@ Set environment variables to override defaults:
     JUICESHOP_URL      — default http://localhost:3180
     DVWA_URL           — default http://localhost:3181
 """
+
 from __future__ import annotations
 
 import os
@@ -18,7 +19,6 @@ import time
 
 import httpx
 import pytest
-
 
 DRIFT_API = os.getenv("DRIFT_API_URL", "http://localhost:8000")
 ADMIN_PASS = os.getenv("DRIFT_ADMIN_PASS", "changeme")

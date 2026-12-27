@@ -1,12 +1,15 @@
 """Evidence collection: Playwright headless browser screenshots."""
+
 from __future__ import annotations
 
 import asyncio
-import io
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import structlog
+
+from app.config import get_settings
+from app.services import storage
 
 logger = structlog.get_logger(__name__)
 
@@ -40,7 +43,7 @@ async def capture_screenshot(
         logger.warning("evidence.screenshot_unavailable", reason="playwright not installed")
         return None
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     safe_url = url.replace("://", "_").replace("/", "_").replace(":", "_")[:80]
     if finding_id:
         filename = f"{timestamp}_{safe_url}_finding_{finding_id}.png"
@@ -84,7 +87,9 @@ async def capture_screenshot(
 
         # Store to MinIO
         await _store_screenshot(object_key, screenshot_bytes)
-        logger.info("evidence.screenshot_captured", url=url, path=object_key, size=len(screenshot_bytes))
+        logger.info(
+            "evidence.screenshot_captured", url=url, path=object_key, size=len(screenshot_bytes)
+        )
         return object_key
 
     except Exception as e:
@@ -125,28 +130,4 @@ async def capture_screenshots_batch(
 
 async def _store_screenshot(object_key: str, data: bytes) -> None:
     """Store screenshot bytes to MinIO."""
-    try:
-        from app.config import get_settings
-        from minio import Minio
-
-        settings = get_settings()
-        client = Minio(
-            settings.MINIO_ENDPOINT,
-            access_key=settings.MINIO_ROOT_USER,
-            secret_key=settings.MINIO_ROOT_PASSWORD,
-            secure=settings.MINIO_SECURE,
-        )
-        bucket = settings.MINIO_BUCKET_ARTIFACTS
-        if not client.bucket_exists(bucket):
-            client.make_bucket(bucket)
-
-        client.put_object(
-            bucket,
-            object_key,
-            io.BytesIO(data),
-            length=len(data),
-            content_type="image/png",
-        )
-    except Exception as e:
-        logger.warning("evidence.screenshot_store_error", path=object_key, error=str(e))
-        raise
+    await storage.put(get_settings().MINIO_BUCKET_ARTIFACTS, object_key, data, "image/png")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from typing import Annotated
 
 import structlog
@@ -8,6 +9,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import contains_eager
 
 from app.core.permissions import Role, require_role
 from app.core.security import decode_access_token
@@ -18,7 +20,9 @@ logger = structlog.get_logger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
 
-DB = Annotated[AsyncSession, Depends(get_db)]
+# "function" commits before the response is sent. The default would answer first,
+# so a client could read stale data and a background scan could miss its own run.
+DB = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
 async def get_current_user(
@@ -47,18 +51,21 @@ async def get_current_user(
         key_hash = hashlib.sha256(token.encode()).hexdigest()
         result = await db.execute(
             select(APIKey)
-            .where(APIKey.key_hash == key_hash, APIKey.is_active == True)
+            .where(APIKey.key_hash == key_hash, APIKey.is_active.is_(True))
             .join(APIKey.user)
+            .options(contains_eager(APIKey.user))
         )
         api_key = result.scalar_one_or_none()
         if api_key is None:
+            raise exc
+        now = datetime.now(UTC)
+        if api_key.expires_at is not None and api_key.expires_at <= now:
             raise exc
         user = api_key.user
         if not user.is_active:
             raise exc
         # Update last_used_at lazily (fire-and-forget style via flush)
-        from datetime import datetime, timezone
-        api_key.last_used_at = datetime.now(timezone.utc)
+        api_key.last_used_at = now
         return user
 
     # ── JWT path ───────────────────────────────────────────────────────────────
@@ -86,12 +93,32 @@ async def get_current_active_user(
     return user
 
 
-CurrentUser = Annotated[User, Depends(get_current_active_user)]
+async def get_ready_user(user: User = Depends(get_current_active_user)) -> User:
+    """Block everything else until a required password change is done."""
+    if user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "type": "about:blank",
+                "title": "Password Change Required",
+                "status": 403,
+                "detail": "Change your password before continuing.",
+            },
+        )
+    return user
+
+
+# For the few endpoints that must work before a required password change.
+SignedInUser = Annotated[User, Depends(get_current_active_user)]
+# For everything else.
+CurrentUser = Annotated[User, Depends(get_ready_user)]
 
 
 def require_min_role(minimum: Role):
     """Returns a FastAPI dependency that enforces a minimum role."""
+
     async def _check(user: CurrentUser) -> User:
         require_role(user.role, minimum)
         return user
+
     return Depends(_check)

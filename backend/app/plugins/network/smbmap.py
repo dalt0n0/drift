@@ -1,4 +1,5 @@
 """smbmap: SMB share enumeration and access testing."""
+
 from __future__ import annotations
 
 import json
@@ -24,6 +25,7 @@ class SmbmapPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=120,
         safe_mode_allowed=False,
+        target_form="host",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -57,16 +59,20 @@ class SmbmapPlugin(BasePlugin):
                     access = share_info.get("access", "")
                     can_read = "READ" in str(access).upper()
                     can_write = "WRITE" in str(access).upper()
-                    findings.append({
-                        "type": "smb_share",
-                        "host": host,
-                        "share": share_name,
-                        "access": access,
-                        "comment": share_info.get("comment", ""),
-                        "can_read": can_read,
-                        "can_write": can_write,
-                        "severity": "critical" if can_write else ("high" if can_read else "info"),
-                    })
+                    findings.append(
+                        {
+                            "type": "smb_share",
+                            "host": host,
+                            "share": share_name,
+                            "access": access,
+                            "comment": share_info.get("comment", ""),
+                            "can_read": can_read,
+                            "can_write": can_write,
+                            "severity": "critical"
+                            if can_write
+                            else ("high" if can_read else "info"),
+                        }
+                    )
             return {"findings": findings, "total": len(findings)}
         except (json.JSONDecodeError, AttributeError):
             pass
@@ -78,11 +84,13 @@ class SmbmapPlugin(BasePlugin):
             if re.match(r"^\s+\w+\s+READ|WRITE|NO ACCESS", clean):
                 parts = clean.split()
                 if len(parts) >= 2:
-                    findings.append({
-                        "type": "smb_share",
-                        "share": parts[0],
-                        "access": parts[1],
-                        "severity": "high" if "READ" in parts[1] else "info",
-                    })
+                    findings.append(
+                        {
+                            "type": "smb_share",
+                            "share": parts[0],
+                            "access": parts[1],
+                            "severity": "high" if "READ" in parts[1] else "info",
+                        }
+                    )
 
         return {"findings": findings, "total": len(findings)}

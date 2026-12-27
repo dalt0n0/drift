@@ -1,4 +1,5 @@
 """Masscan: mass IP port scanner (very fast, intrusive)."""
+
 from __future__ import annotations
 
 from app.plugins.base import BasePlugin
@@ -19,6 +20,8 @@ class MasscanPlugin(BasePlugin):
         rate_limit=1,
         timeout_seconds=600,
         safe_mode_allowed=False,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -28,9 +31,12 @@ class MasscanPlugin(BasePlugin):
 
         cmd = [
             "masscan",
-            "-p", str(ports),
-            "--rate", str(rate),
-            "-oJ", "-",  # JSON to stdout
+            "-p",
+            str(ports),
+            "--rate",
+            str(rate),
+            "-oJ",
+            "-",  # JSON to stdout
             "--open-only",
         ]
         cmd.extend(targets)
@@ -55,13 +61,15 @@ class MasscanPlugin(BasePlugin):
                     continue
                 ip = entry.get("ip", "")
                 for port_info in entry.get("ports", []):
-                    ports.append({
-                        "ip": ip,
-                        "port": port_info.get("port", 0),
-                        "protocol": port_info.get("proto", "tcp"),
-                        "status": port_info.get("status", "open"),
-                        "service": port_info.get("service", {}).get("name", ""),
-                    })
+                    ports.append(
+                        {
+                            "ip": ip,
+                            "port": port_info.get("port", 0),
+                            "protocol": port_info.get("proto", "tcp"),
+                            "status": port_info.get("status", "open"),
+                            "service": port_info.get("service", {}).get("name", ""),
+                        }
+                    )
         except json.JSONDecodeError:
             # Fallback: parse line-by-line
             for line in result.stdout.splitlines():
@@ -71,12 +79,14 @@ class MasscanPlugin(BasePlugin):
                         entry = json.loads(line.rstrip(","))
                         ip = entry.get("ip", "")
                         for port_info in entry.get("ports", []):
-                            ports.append({
-                                "ip": ip,
-                                "port": port_info.get("port", 0),
-                                "protocol": port_info.get("proto", "tcp"),
-                                "status": "open",
-                            })
+                            ports.append(
+                                {
+                                    "ip": ip,
+                                    "port": port_info.get("port", 0),
+                                    "protocol": port_info.get("proto", "tcp"),
+                                    "status": "open",
+                                }
+                            )
                     except json.JSONDecodeError:
                         continue
 

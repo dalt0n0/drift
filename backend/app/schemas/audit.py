@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel
 
@@ -22,6 +21,7 @@ class AuditEntryResponse(BaseModel):
     session_id: str | None
     outcome: str
     chain_hash: str
+    actor_name: str | None = None
 
     model_config = {"from_attributes": True}
 
