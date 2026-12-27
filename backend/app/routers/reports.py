@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
-from datetime import UTC
 
 import structlog
 from fastapi import APIRouter, HTTPException, Request, status
@@ -69,26 +69,49 @@ async def generate_report(
 
     from app.services import reporting
 
+    if report_type == "client":
+        # Before choosing a format: every format must leave the internal details out
+        findings = reporting.redact_for_client(findings)
+        for item in scope_items:
+            db.expunge(item)
+            item.notes = None
+
     try:
         if fmt == "json":
-            report_bytes, actual_mime = reporting.generate_json_report(
-                engagement, findings, scope_items
+            report_bytes, actual_mime = await asyncio.to_thread(
+                reporting.generate_json_report, engagement, findings, scope_items
             )
         elif fmt == "csv":
-            report_bytes, actual_mime = reporting.generate_csv_report(engagement, findings)
+            report_bytes, actual_mime = await asyncio.to_thread(
+                reporting.generate_csv_report, engagement, findings
+            )
         elif fmt == "sarif":
-            report_bytes, actual_mime = reporting.generate_sarif_report(engagement, findings)
+            report_bytes, actual_mime = await asyncio.to_thread(
+                reporting.generate_sarif_report, engagement, findings
+            )
         elif report_type == "executive":
-            report_bytes, actual_mime = reporting.generate_executive_report(
-                engagement, findings, scope_items, as_pdf=(fmt == "pdf")
+            report_bytes, actual_mime = await asyncio.to_thread(
+                reporting.generate_executive_report,
+                engagement,
+                findings,
+                scope_items,
+                as_pdf=(fmt == "pdf"),
             )
         elif report_type == "client":
-            report_bytes, actual_mime = reporting.generate_client_report(
-                engagement, findings, scope_items, as_pdf=(fmt == "pdf")
+            report_bytes, actual_mime = await asyncio.to_thread(
+                reporting.generate_client_report,
+                engagement,
+                findings,
+                scope_items,
+                as_pdf=(fmt == "pdf"),
             )
         else:  # technical (default)
-            report_bytes, actual_mime = reporting.generate_technical_report(
-                engagement, findings, scope_items, as_pdf=(fmt == "pdf")
+            report_bytes, actual_mime = await asyncio.to_thread(
+                reporting.generate_technical_report,
+                engagement,
+                findings,
+                scope_items,
+                as_pdf=(fmt == "pdf"),
             )
     except Exception as exc:
         logger.error("reports.generate_error", engagement_id=str(engagement_id), error=str(exc))
@@ -116,8 +139,6 @@ async def generate_report(
     await db.commit()
 
     # Store in MinIO asynchronously (non-blocking — don't fail the response if storage fails)
-    import asyncio
-
     asyncio.create_task(
         reporting.store_report_minio(report_bytes, str(engagement_id), report_type, _FILE_EXTS[fmt])
     )
@@ -136,50 +157,6 @@ async def generate_report(
     )
 
 
-@router.get("/engagements/{engagement_id}/reports/sbom", tags=["reports"])
-async def get_sbom(
-    engagement_id: uuid.UUID,
-    current_user: CurrentUser,
-    db: DB,
-):
-    """Return the application SBOM in CycloneDX JSON format.
-
-    Stub: returns a minimal valid CycloneDX document. Phase 6 will generate
-    a full SBOM via Syft.
-    """
-    require_role(current_user.role, Role.viewer)
-    await get_engagement(db, current_user, engagement_id)
-
-    import json
-    from datetime import datetime
-
-    sbom = {
-        "bomFormat": "CycloneDX",
-        "specVersion": "1.5",
-        "version": 1,
-        "metadata": {
-            "timestamp": datetime.now(UTC).isoformat(),
-            "tools": [{"vendor": "Drift", "name": "Drift", "version": "0.1.0"}],
-            "component": {
-                "type": "application",
-                "name": "drift",
-                "version": "0.1.0",
-                "description": "Automated penetration testing platform",
-            },
-        },
-        "components": [],
-        "note": "Full SBOM generation via Syft is implemented in Phase 6.",
-    }
-
-    return Response(
-        content=json.dumps(sbom, indent=2).encode("utf-8"),
-        media_type="application/json",
-        headers={
-            "Content-Disposition": f'attachment; filename="drift_sbom_{engagement_id}.cdx.json"'
-        },
-    )
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -190,7 +167,7 @@ async def _get_findings(db: DB, engagement_id: uuid.UUID) -> list[Finding]:
         select(Finding)
         .where(Finding.engagement_id == engagement_id)
         # Only reviewed findings: suggestions from tools have not been checked by a person
-        .where(Finding.status.not_in(("suggested", "false_positive")))
+        .where(Finding.status.not_in(("suggested", "false_positive", "duplicate")))
         .order_by(Finding.created_at)
     )
     return list(result.scalars().all())

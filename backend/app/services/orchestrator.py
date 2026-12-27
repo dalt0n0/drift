@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -10,6 +11,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import secretbox
+from app.core.access import problem
 from app.models.engagement import Engagement
 from app.models.run import EngagementRun, RunStatus
 from app.plugins.manifest import PluginRegistry, registry
@@ -91,6 +94,8 @@ class OrchestratorService:
         plugin_names: list[str] | None = None,
         safe_mode: bool = False,
         params: dict | None = None,
+        chain: bool = True,
+        retest_finding_id: uuid.UUID | None = None,
     ) -> EngagementRun:
         """Create a new engagement run.
 
@@ -99,6 +104,8 @@ class OrchestratorService:
             triggered_by: User ID that triggered the run.
             plugin_names: Specific plugins to run. None = all registered.
             safe_mode: If True, only run non-intrusive plugins.
+            chain: Whether tools also test what earlier tools discovered, within scope.
+            retest_finding_id: A finding whose retest this run is.
         """
         engagement = await self._get_engagement(engagement_id)
 
@@ -152,9 +159,16 @@ class OrchestratorService:
                 },
             )
 
+        if not plan_names:
+            raise problem(422, "No Tools", "None of the selected tools can run in safe mode.")
+        if not params.get("target") and any(target_kind(n) != "none" for n in plan_names):
+            raise problem(422, "No Target", "The selected tools need a target.")
+
+        secrets = {k: params.pop(k) for k in ("password",) if k in params}
         pipeline_config = {
             "plugins": plan_names,
             "safe_mode": safe_mode,
+            "chain": chain,
             "params": params,
             "plugin_configs": {
                 p.name: {
@@ -165,6 +179,10 @@ class OrchestratorService:
                 for p in plan
             },
         }
+        if secrets:
+            pipeline_config["secrets"] = secretbox.encrypt(json.dumps(secrets))
+        if retest_finding_id:
+            pipeline_config["retest_finding_id"] = str(retest_finding_id)
 
         run = EngagementRun(
             engagement_id=engagement_id,
@@ -186,6 +204,19 @@ class OrchestratorService:
 
         return run
 
+    def stored_params(self, run: EngagementRun) -> dict:
+        """The parameters a run was started with, including its password."""
+        config = run.pipeline_config or {}
+        # Runs created before parameters were validated may hold "flags", which no
+        # tool ever used.
+        params = {k: v for k, v in (config.get("params") or {}).items() if k != "flags"}
+        if config.get("secrets"):
+            try:
+                params |= json.loads(secretbox.decrypt(config["secrets"]))
+            except secretbox.SecretError as e:
+                raise problem(409, "Password Not Readable", str(e))
+        return params
+
     async def retry_run(self, run_id: uuid.UUID, triggered_by: uuid.UUID) -> EngagementRun:
         """Create a fresh run with the same configuration as an existing run."""
         original = await self._get_run(run_id)
@@ -199,41 +230,56 @@ class OrchestratorService:
                     "detail": "Cannot retry a run with no pipeline configuration.",
                 },
             )
-        # Runs created before parameters were validated may hold "flags", which no
-        # tool ever used.
-        params = {
-            k: v for k, v in (original.pipeline_config.get("params") or {}).items() if k != "flags"
-        }
+        params = self.stored_params(original)
         return await self.create_run(
             engagement_id=original.engagement_id,
             triggered_by=triggered_by,
             plugin_names=original.pipeline_config.get("plugins"),
             safe_mode=original.pipeline_config.get("safe_mode", False),
             params=params,
+            chain=original.pipeline_config.get("chain", False),
         )
 
     async def resume_run(self, run_id: uuid.UUID) -> EngagementRun:
-        """Resume a paused or failed run from its last checkpoint."""
+        """Put a stopped run back in the queue. Steps that succeeded are not repeated."""
         run = await self._get_run(run_id)
 
-        if run.status not in (RunStatus.paused.value, RunStatus.failed.value):
+        resumable = (RunStatus.paused, RunStatus.failed, RunStatus.cancelled)
+        if run.status not in {s.value for s in resumable}:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
                     "type": "about:blank",
                     "title": "Bad Request",
                     "status": 400,
-                    "detail": f"Run status is '{run.status}', can only resume 'paused' or 'failed' runs.",
+                    "detail": f"Run status is '{run.status}', can only resume a run that failed or was cancelled.",
                 },
             )
 
+        # Keep only the steps that succeeded; the others run again
+        old = run.checkpoint or {}
+        results = {k: r for k, r in (old.get("results") or {}).items() if r["status"] == "success"}
+        run.checkpoint = {
+            "completed_plugins": [
+                name for name in old.get("completed_plugins", []) if name in results
+            ],
+            "current_plugin": None,
+            "results": results,
+        }
+
         # Verify engagement authorization still holds
         engagement = await self._get_engagement(run.engagement_id)
+        blocked = engagement_block_reason(engagement)
+        if blocked:
+            raise problem(400, "Bad Request", blocked)
         if run.pipeline_config and not run.pipeline_config.get("safe_mode", False):
             remaining_plugins = self._get_remaining_plugins(run)
             self._verify_authorization_for_intrusive(engagement, remaining_plugins)
 
-        run.status = RunStatus.running.value
+        run.status = RunStatus.pending.value
+        run.worker_token = None
+        run.attempts = 0
+        run.completed_at = None
         run.updated_at = datetime.now(UTC)
         run.error_message = None
 
@@ -249,7 +295,7 @@ class OrchestratorService:
         """Cancel a pending or running run."""
         run = await self._get_run(run_id)
 
-        if run.status in (RunStatus.completed.value, RunStatus.cancelled.value):
+        if run.status not in (RunStatus.pending.value, RunStatus.running.value):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -260,6 +306,7 @@ class OrchestratorService:
                 },
             )
 
+        # The worker notices within a few seconds and stops the tool
         run.status = RunStatus.cancelled.value
         run.completed_at = datetime.now(UTC)
         run.updated_at = datetime.now(UTC)
@@ -273,6 +320,7 @@ class OrchestratorService:
         engagement_id: uuid.UUID,
         plugin_names: list[str] | None = None,
         safe_mode: bool = False,
+        params: dict | None = None,
     ) -> dict:
         """Preview execution plan without creating a run.
 
@@ -286,13 +334,21 @@ class OrchestratorService:
             all_names = [p.name for p in self.registry.list_all()]
             plan = self.registry.get_execution_plan(all_names, safe_mode=safe_mode)
 
-        # Check authorization issues
-        auth_issues = []
-        for p in plan:
-            if p.is_intrusive and not engagement.authorization_confirmed:
-                auth_issues.append(
-                    f"Plugin '{p.name}' is intrusive but authorization is not confirmed"
-                )
+        names = [p.name for p in plan]
+        auth_issues = [
+            reason
+            for p in plan
+            if (reason := plugin_block_reason(engagement, p.name, p.is_intrusive))
+        ]
+        problems = []
+        if reason := engagement_block_reason(engagement):
+            problems.append(reason)
+        try:
+            params = clean_params(names, params)
+            if params.get("target"):
+                await self._check_target(engagement, names, params["target"])
+        except (ParamError, ScopeViolationError) as e:
+            problems.append(str(e))
 
         return {
             "engagement_id": str(engagement_id),
@@ -310,6 +366,7 @@ class OrchestratorService:
             "total_plugins": len(plan),
             "authorization_confirmed": engagement.authorization_confirmed,
             "authorization_issues": auth_issues,
+            "problems": problems,
         }
 
     async def safe_mode_run(

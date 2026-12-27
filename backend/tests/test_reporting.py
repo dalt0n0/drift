@@ -45,6 +45,8 @@ class _Finding:
         self.discovered_by = "nuclei"
         self.deduplicated_from = []
         self.notes = None
+        self.category = self.cwe = self.remediation = None
+        self.tags = []
         self.created_at = datetime.now(UTC)
         self.updated_at = datetime.now(UTC)
 

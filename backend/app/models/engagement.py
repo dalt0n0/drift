@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     false,
@@ -77,6 +78,12 @@ class Engagement(Base):
         ),
         nullable=True,
     )
+    # Limits for every scan
+    max_concurrent_runs: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=2, server_default="2"
+    )
+    max_requests_per_second: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_tool_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Lets this engagement test private (RFC 1918) addresses. ALLOW_RFC1918 must
     # also be enabled for the instance.
     allow_private_targets: Mapped[bool] = mapped_column(

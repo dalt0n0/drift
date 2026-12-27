@@ -5,17 +5,21 @@ from __future__ import annotations
 import uuid
 
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.engagement import Engagement, EngagementStatus
 from app.models.run import RunStatus
+from app.models.scope import ScopeItem
 from app.plugins.manifest import (
     CyclicDependencyError,
     PluginManifest,
     PluginNotFoundError,
     PluginRegistry,
+    registry,
 )
+from app.plugins.recon.subfinder import SubfinderPlugin
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
 from tests.conftest import get_token
 
@@ -241,6 +245,7 @@ async def _create_engagement(db: AsyncSession, owner_id: uuid.UUID, **kwargs) ->
         status=kwargs.get("status", EngagementStatus.active.value),
         authorization_confirmed=kwargs.get("authorization_confirmed", False),
     )
+    eng.scope_items = [ScopeItem(type="domain", value="example.com")]
     db.add(eng)
     await db.commit()
     await db.refresh(eng)
@@ -278,6 +283,7 @@ class TestOrchestratorService:
             engagement_id=eng.id,
             triggered_by=tester_user.id,
             safe_mode=True,
+            params={"target": "example.com"},
         )
         await db.commit()
 
@@ -329,6 +335,7 @@ class TestOrchestratorService:
             engagement_id=eng.id,
             triggered_by=tester_user.id,
             plugin_names=["nmap"],
+            params={"target": "example.com"},
         )
         await db.commit()
 
@@ -354,6 +361,7 @@ class TestOrchestratorService:
             engagement_id=eng.id,
             triggered_by=tester_user.id,
             safe_mode=True,
+            params={"target": "example.com"},
         )
         await db.commit()
 
@@ -452,104 +460,56 @@ class TestOrchestratorService:
 # ---------------------------------------------------------------------------
 
 
-async def test_create_run_endpoint(client: AsyncClient, tester_user, db: AsyncSession):
-    token = await get_token(client, "tester_user")
+@pytest_asyncio.fixture
+async def api(client: AsyncClient, tester_user, monkeypatch):
+    """An engagement with example.com in scope, and requests as its owner."""
+    monkeypatch.setitem(registry._plugins, "subfinder", SubfinderPlugin.manifest)
+    client.headers["Authorization"] = f"Bearer {await get_token(client, 'tester_user')}"
+    resp = await client.post("/api/engagements", json={"title": "Run Test"})
+    url = f"/api/engagements/{resp.json()['id']}"
+    await client.post(f"{url}/scope", json={"type": "domain", "value": "example.com"})
 
-    # Create engagement
-    create_resp = await client.post(
-        "/api/engagements",
-        json={"title": "Run Test", "client_name": "Client"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    eng_id = create_resp.json()["id"]
-
-    # Create run (no plugins registered = empty plan, should still create)
-    resp = await client.post(
-        f"/api/engagements/{eng_id}/runs",
-        json={"safe_mode": True},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 201
-    data = resp.json()
-    assert data["status"] == "pending"
-    assert data["engagement_id"] == eng_id
-
-
-async def test_list_runs_endpoint(client: AsyncClient, tester_user, db: AsyncSession):
-    token = await get_token(client, "tester_user")
-
-    create_resp = await client.post(
-        "/api/engagements",
-        json={"title": "List Runs", "client_name": "Client"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    eng_id = create_resp.json()["id"]
-
-    # Create two runs
-    for _ in range(2):
-        await client.post(
-            f"/api/engagements/{eng_id}/runs",
-            json={"safe_mode": True},
-            headers={"Authorization": f"Bearer {token}"},
+    async def start(**params):
+        return await client.post(
+            f"{url}/runs",
+            json={"plugin_names": ["subfinder"], "params": {"target": "example.com", **params}},
         )
 
-    resp = await client.get(
-        f"/api/engagements/{eng_id}/runs",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["total"] == 2
+    client.engagement_url, client.start = url, start
+    return client
 
 
-async def test_get_run_endpoint(client: AsyncClient, tester_user, db: AsyncSession):
-    token = await get_token(client, "tester_user")
+async def test_run_endpoints(api):
+    resp = await api.start()
+    assert resp.status_code == 201
+    run = resp.json()
+    assert run["status"] == "pending"
+    await api.start()
+    assert (await api.get(f"{api.engagement_url}/runs")).json()["total"] == 2
+    assert (await api.get(f"/api/runs/{run['id']}")).json()["id"] == run["id"]
 
-    create_resp = await client.post(
-        "/api/engagements",
-        json={"title": "Get Run", "client_name": "Client"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    eng_id = create_resp.json()["id"]
-
-    run_resp = await client.post(
-        f"/api/engagements/{eng_id}/runs",
-        json={"safe_mode": True},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    run_id = run_resp.json()["id"]
-
-    resp = await client.get(
-        f"/api/runs/{run_id}",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["id"] == run_id
+    resp = await api.post(f"/api/runs/{run['id']}/cancel")
+    assert (resp.status_code, resp.json()["status"]) == (200, "cancelled")
+    assert (await api.post(f"/api/runs/{run['id']}/cancel")).status_code == 400
+    resp = await api.post(f"/api/runs/{run['id']}/resume")
+    assert (resp.status_code, resp.json()["status"]) == (200, "pending")
 
 
-async def test_cancel_run_endpoint(client: AsyncClient, tester_user, db: AsyncSession):
-    token = await get_token(client, "tester_user")
+async def test_run_without_a_target_is_refused(api):
+    resp = await api.start(target="")
+    assert resp.status_code == 422
 
-    create_resp = await client.post(
-        "/api/engagements",
-        json={"title": "Cancel Run", "client_name": "Client"},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    eng_id = create_resp.json()["id"]
 
-    run_resp = await client.post(
-        f"/api/engagements/{eng_id}/runs",
-        json={"safe_mode": True},
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    run_id = run_resp.json()["id"]
+async def test_dry_run_explains_what_would_be_refused(api):
+    async def problems(target):
+        resp = await api.post(
+            f"{api.engagement_url}/runs/dry-run",
+            json={"plugin_names": ["subfinder"], "params": {"target": target}},
+        )
+        return resp.json()["problems"]
 
-    resp = await client.post(
-        f"/api/runs/{run_id}/cancel",
-        headers={"Authorization": f"Bearer {token}"},
-    )
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "cancelled"
+    assert await problems("example.com") == []
+    assert "not in the engagement scope" in (await problems("other.example"))[0]
 
 
 async def test_modules_endpoint(client: AsyncClient, tester_user):

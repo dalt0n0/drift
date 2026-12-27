@@ -28,6 +28,7 @@ os.environ["DATABASE_URL"] = TEST_DB_URL
 os.environ["AUDIT_LOG_PATH"] = str(Path(tempfile.mkdtemp(prefix="drift-test-")) / "audit.jsonl")
 os.environ.pop("ALLOW_RFC1918", None)
 
+from app.config import get_settings
 from app.core import security
 from app.core.limits import limiter
 from app.core.security import hash_password
@@ -43,6 +44,9 @@ from app.models import (  # noqa: F401
     ScopeItem,
 )
 from app.models.user import User
+from app.plugins.manifest import registry
+from app.plugins.registry import register_all_plugins
+from app.plugins.tool_runner import ToolResult
 
 _test_engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
 _TestSession = async_sessionmaker(_test_engine, expire_on_commit=False)
@@ -98,8 +102,8 @@ app.dependency_overrides[get_db] = override_get_db
 def isolate_from_services(monkeypatch):
     """Tests share one client address, and must not reach Redis or real DNS."""
     monkeypatch.setattr(limiter, "enabled", False)
-    monkeypatch.setattr("app.services.run_executor.AsyncSessionLocal", _TestSession)
-    monkeypatch.setattr("app.core.websocket.AsyncSessionLocal", _TestSession)
+    monkeypatch.setattr("app.database.AsyncSessionLocal", _TestSession)
+    monkeypatch.setattr(get_settings(), "ENRICH_CVES", False)
 
     async def no_records(host: str) -> list[str]:
         return []
@@ -169,3 +173,44 @@ async def get_token(client: AsyncClient, username: str, password: str = "TestPas
     resp = await client.post("/api/auth/login", json={"username": username, "password": password})
     assert resp.status_code == 200
     return resp.json()["access_token"]
+
+
+@pytest.fixture
+def registered_plugins():
+    """Fill the global registry, which other test modules expect to be empty."""
+    register_all_plugins()
+    yield
+    registry._plugins.clear()
+
+
+@pytest.fixture
+def commands(monkeypatch) -> list[list[str]]:
+    """Record commands instead of running them."""
+    recorded: list[list[str]] = []
+
+    async def fake_run(self, cmd, **kwargs):
+        recorded.append(cmd)
+        return ToolResult(exit_code=0, stdout="", stderr="")
+
+    async def no_store(self, path, lines):
+        return True
+
+    monkeypatch.setattr("app.plugins.base.ToolRunner.run", fake_run)
+    monkeypatch.setattr("app.plugins.base.BasePlugin._store_artifact", no_store)
+    return recorded
+
+
+@pytest_asyncio.fixture
+async def engagement(db, tester_user) -> Engagement:
+    eng = Engagement(
+        title="T",
+        client_name="C",
+        status="active",
+        owner_id=tester_user.id,
+        authorization_confirmed=True,
+    )
+    db.add(eng)
+    await db.flush()
+    db.add(ScopeItem(engagement_id=eng.id, type="domain", value="example.com"))
+    await db.commit()
+    return eng

@@ -22,6 +22,8 @@ class WapitiPlugin(BasePlugin):
         rate_limit=1,
         timeout_seconds=900,
         safe_mode_allowed=False,
+        target_form="url",
+        experimental=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

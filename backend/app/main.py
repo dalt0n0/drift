@@ -12,7 +12,7 @@ from slowapi.middleware import SlowAPIMiddleware
 from app.config import get_settings
 from app.core.limits import limiter
 from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
-from app.core.websocket import ws_engagement_handler
+from app.core.websocket import ws_run_handler
 from app.database import engine
 from app.models import (  # noqa: F401
     APIKey,
@@ -27,6 +27,7 @@ from app.models import (  # noqa: F401
     User,
 )
 from app.routers import admin as admin_router
+from app.routers import assets as assets_router
 from app.routers import audit as audit_router
 from app.routers import auth as auth_router
 from app.routers import engagements as engagements_router
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(engagements_router.router, prefix="/api")
     app.include_router(scope_router.router, prefix="/api")
     app.include_router(runs_router.router, prefix="/api")
+    app.include_router(assets_router.router, prefix="/api")
     app.include_router(findings_router.router, prefix="/api")
     app.include_router(reports_router.router, prefix="/api")
     app.include_router(modules_router.router, prefix="/api")
@@ -105,10 +107,9 @@ def create_app() -> FastAPI:
     async def health():
         return {"status": "ok", "version": settings.APP_VERSION}
 
-    # -- WebSocket: real implementation with JWT auth + Redis pub/sub --
-    @app.websocket("/ws/{engagement_id}")
-    async def ws_engagement(websocket: WebSocket, engagement_id: str):
-        await ws_engagement_handler(websocket, engagement_id)
+    @app.websocket("/ws/runs/{run_id}")
+    async def ws_run(websocket: WebSocket, run_id: str, after: int = 0):
+        await ws_run_handler(websocket, run_id, after)
 
     return app
 

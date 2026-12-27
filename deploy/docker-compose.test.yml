@@ -1,5 +1,3 @@
-version: "3.9"
-
 # Isolated test environment with Juice Shop and DVWA targets
 services:
   juiceshop:

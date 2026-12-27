@@ -22,6 +22,7 @@ class NiktoPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=600,
         safe_mode_allowed=False,
+        target_form="url",
     )
 
     def build_command(self, inputs: dict) -> list[str]:

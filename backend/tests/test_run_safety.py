@@ -5,60 +5,20 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-import pytest_asyncio
 
 from app.models.engagement import Engagement
 from app.models.run import EngagementRun
 from app.models.scope import ScopeItem
 from app.plugins.manifest import registry
 from app.plugins.params import PLUGIN_PARAMS, ParamError, clean_params
-from app.plugins.registry import get_plugin_class, register_all_plugins
+from app.plugins.registry import get_plugin_class
 from app.plugins.scope_guard import ScopePolicy
 from app.plugins.tool_runner import ToolResult
-from app.services.run_executor import execute_run
+from app.services.run_executor import run_next
 from app.services.run_policy import engagement_block_reason
 from tests.conftest import get_token
 
-
-@pytest.fixture(autouse=True)
-def registered_plugins():
-    """Fill the global registry, which other test modules expect to be empty."""
-    register_all_plugins()
-    yield
-    registry._plugins.clear()
-
-
-@pytest.fixture
-def commands(monkeypatch) -> list[list[str]]:
-    """Record commands instead of running them."""
-    recorded: list[list[str]] = []
-
-    async def fake_run(self, cmd, **kwargs):
-        recorded.append(cmd)
-        return ToolResult(exit_code=0, stdout="", stderr="")
-
-    async def no_store(self, path, lines):
-        return None
-
-    monkeypatch.setattr("app.plugins.base.ToolRunner.run", fake_run)
-    monkeypatch.setattr("app.plugins.base.BasePlugin._store_artifact", no_store)
-    return recorded
-
-
-@pytest_asyncio.fixture
-async def engagement(db, tester_user) -> Engagement:
-    eng = Engagement(
-        title="T",
-        client_name="C",
-        status="active",
-        owner_id=tester_user.id,
-        authorization_confirmed=True,
-    )
-    db.add(eng)
-    await db.flush()
-    db.add(ScopeItem(engagement_id=eng.id, type="domain", value="example.com"))
-    await db.commit()
-    return eng
+pytestmark = pytest.mark.usefixtures("registered_plugins")
 
 
 async def _request_run(client, eng, plugins, **params):
@@ -71,7 +31,7 @@ async def _request_run(client, eng, plugins, **params):
 
 
 async def _execute(db, eng, plugins, **params) -> EngagementRun:
-    """Execute a run directly, as if the checks at request time had been passed."""
+    """Queue and execute a run, as if the checks at request time had been passed."""
     run = EngagementRun(
         engagement_id=eng.id,
         status="pending",
@@ -79,7 +39,7 @@ async def _execute(db, eng, plugins, **params) -> EngagementRun:
     )
     db.add(run)
     await db.commit()
-    await execute_run(run.id)
+    assert await run_next()
     await db.refresh(run)
     return run
 
@@ -87,6 +47,8 @@ async def _execute(db, eng, plugins, **params) -> EngagementRun:
 async def test_in_scope_run_executes(client, engagement, commands):
     resp = await _request_run(client, engagement, ["nmap"], target="Example.com", ports="80,443")
     assert resp.status_code == 201
+    assert commands == []  # the API only queues it
+    assert await run_next()
     assert len(commands) == 1
     assert commands[0][-1] == "example.com"
     assert "80,443" in commands[0]
@@ -161,7 +123,7 @@ async def test_cancel_stops_the_next_tool_and_is_not_overwritten(
     )
     db.add(run)
     await db.commit()
-    await execute_run(run.id)
+    assert await run_next()
     await db.refresh(run)
     assert len(commands) == 1
     assert run.status == "cancelled"

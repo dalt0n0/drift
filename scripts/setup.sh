@@ -250,9 +250,6 @@ VAULT_MASTER_KEY=${VAULT_KEY}
 AUDIT_LOG_PATH=/var/drift/audit/audit.jsonl
 AUDIT_RETENTION_DAYS=365
 
-CELERY_BROKER_URL=redis://:${REDIS_PASSWORD}@redis:6379/1
-CELERY_RESULT_BACKEND=redis://:${REDIS_PASSWORD}@redis:6379/2
-
 DOCKER_GID=${DOCKER_SOCK_GID:-999}
 ENVEOF
 
@@ -336,9 +333,9 @@ echo -e "${BOLD}║             Drift is running!                    ║${RESET}
 echo -e "${BOLD}╚══════════════════════════════════════════════════╝${RESET}"
 echo ""
 echo -e "  UI:            ${CYAN}http://${HOST_IP}:3000${RESET}"
-echo -e "  API:           ${CYAN}http://${HOST_IP}:8000${RESET}"
-echo -e "  Health check:  ${CYAN}http://${HOST_IP}:8000/api/health${RESET}"
-echo -e "  MinIO console: ${CYAN}http://${HOST_IP}:9001${RESET}"
+echo -e "  API:           ${CYAN}http://localhost:8000${RESET}  (this machine only)"
+echo -e "  Health check:  ${CYAN}http://localhost:8000/api/health${RESET}"
+echo -e "  MinIO console: ${CYAN}http://localhost:9001${RESET}  (this machine only)"
 echo ""
 echo -e "  Username: ${BOLD}admin${RESET}"
 echo -e "  Password: ${BOLD}${ADMIN_PASS}${RESET}"

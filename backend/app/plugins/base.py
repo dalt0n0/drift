@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Coroutine
@@ -18,6 +19,25 @@ from app.plugins.tool_runner import ToolResult, ToolRunner
 from app.services import storage
 
 logger = structlog.get_logger(__name__)
+
+
+RESULT_KEYS = ("findings", "subdomains", "hosts", "ports", "urls", "results", "emails")
+
+
+def artifact_prefix(engagement_id: str | uuid.UUID, run_id: str | uuid.UUID) -> str:
+    """Where a run's artifacts are stored."""
+    return f"artifacts/{engagement_id}/{run_id}/"
+
+
+def _redactor(secret: str | None) -> Callable[[str], str]:
+    """Return a function that hides a password that a tool repeats in its output."""
+    if not secret:
+        return lambda text: text
+    # Short passwords would also match inside ordinary words
+    pattern = re.compile(
+        re.escape(secret) if len(secret) > 3 else rf"(?<!\w){re.escape(secret)}(?!\w)"
+    )
+    return lambda text: pattern.sub("********", text)
 
 
 class BasePlugin(ABC):
@@ -120,12 +140,24 @@ class BasePlugin(ABC):
             # Execute — route through tools container if configured
             tools_container = get_settings().TOOLS_CONTAINER
 
+            timeout = self.manifest.timeout_seconds
+            if inputs.get("max_seconds"):
+                timeout = min(timeout, inputs["max_seconds"])
+            hide = _redactor(inputs.get("password"))
+
+            async def publish_safely(event: dict) -> None:
+                if "line" in event:
+                    event = {**event, "line": hide(event["line"])}
+                await publish(event)
+
             runner = ToolRunner(
-                timeout=self.manifest.timeout_seconds,
-                publish=publish,
+                timeout=timeout,
+                publish=publish_safely if publish else None,
                 tools_container=tools_container,
             )
             result = await runner.run(cmd, stdin=self.build_stdin(inputs))
+
+            result.stdout, result.stderr = hide(result.stdout), hide(result.stderr)
 
             # Parse output
             parsed = self.parse_output(result, inputs)
@@ -133,9 +165,20 @@ class BasePlugin(ABC):
             # Build artifact JSONL
             artifact_lines = self._build_artifact_lines(parsed, result, inputs)
 
-            # Store artifact
-            artifact_path = f"artifacts/{engagement_id}/{run_id}/{tool_name}.jsonl"
-            await self._store_artifact(artifact_path, artifact_lines)
+            # Store the parsed results and the untouched output
+            part = f"-{inputs['part'] + 1}" if inputs.get("part") else ""
+            names = []
+            for name, lines in (
+                (f"{tool_name}{part}.jsonl", artifact_lines),
+                (f"{tool_name}{part}.stdout.txt", [result.stdout]),
+                (f"{tool_name}{part}.stderr.txt", [result.stderr]),
+            ):
+                path = f"{artifact_prefix(engagement_id, run_id)}{name}"
+                if any(lines) and await self._store_artifact(path, lines):
+                    names.append(name)
+            # Some scanners exit with a code that counts the problems they found
+            useful = any(parsed.get(key) for key in RESULT_KEYS)
+            ok = not result.timed_out and (result.exit_code == 0 or useful)
 
             if publish:
                 await publish(
@@ -151,11 +194,11 @@ class BasePlugin(ABC):
 
             return {
                 "tool": tool_name,
-                "status": "success" if result.exit_code == 0 else "error",
+                "status": "success" if ok else "error",
                 "exit_code": result.exit_code,
                 "timed_out": result.timed_out,
                 "duration_seconds": result.duration_seconds,
-                "artifact_path": artifact_path,
+                "artifacts": names,
                 "parsed": parsed,
                 # Include stderr tail so executor can surface a useful error message
                 "stderr": result.stderr[-500:] if result.stderr else "",
@@ -201,7 +244,7 @@ class BasePlugin(ABC):
         lines.append(json.dumps({"type": "meta", **meta}, default=str))
 
         # Add individual findings/results as JSONL entries
-        for key in ("findings", "subdomains", "hosts", "ports", "urls", "results"):
+        for key in RESULT_KEYS:
             items = parsed.get(key, [])
             for item in items:
                 if isinstance(item, dict):
@@ -209,35 +252,15 @@ class BasePlugin(ABC):
                 else:
                     lines.append(json.dumps({"type": key, "value": str(item)}, default=str))
 
-        # Store raw stdout/stderr as final entries
-        if result.stdout:
-            lines.append(
-                json.dumps(
-                    {
-                        "type": "raw_stdout",
-                        "data": result.stdout[:50000],  # Truncate massive output
-                    }
-                )
-            )
-        if result.stderr:
-            lines.append(
-                json.dumps(
-                    {
-                        "type": "raw_stderr",
-                        "data": result.stderr[:10000],
-                    }
-                )
-            )
-
         return lines
 
-    async def _store_artifact(self, path: str, lines: list[str]) -> None:
-        """Store JSONL artifact to MinIO."""
+    async def _store_artifact(self, path: str, lines: list[str]) -> bool:
+        """Store one artifact. Returns False if storage is not available."""
         data = ("\n".join(lines) + "\n").encode("utf-8")
         try:
-            await storage.put(
-                get_settings().MINIO_BUCKET_ARTIFACTS, path, data, "application/x-ndjson"
-            )
+            await storage.put(get_settings().MINIO_BUCKET_ARTIFACTS, path, data, "text/plain")
+            return True
         except storage.StorageError as e:
             # Don't fail the run if artifact storage fails
             logger.warning("plugin.artifact_store_error", path=path, error=str(e))
+            return False

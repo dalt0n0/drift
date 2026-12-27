@@ -100,3 +100,10 @@ async def get_finding(db: AsyncSession, user: User, finding_id: uuid.UUID) -> Fi
     if finding is None:
         raise not_found("Finding")
     return finding
+
+
+async def may_see_engagement(db: AsyncSession, user: User, engagement_id: uuid.UUID) -> bool:
+    found = await db.scalar(
+        select(Engagement.id).where(Engagement.id == engagement_id, visible_engagements(user))
+    )
+    return found is not None

@@ -161,7 +161,15 @@ async def update_engagement(
     changes = {
         k: v
         for k, v in changes.items()
-        if v is not None or k in ("description", "start_date", "end_date")
+        if v is not None
+        or k
+        in (
+            "description",
+            "start_date",
+            "end_date",
+            "max_requests_per_second",
+            "max_tool_minutes",
+        )
     }
 
     wants_private = changes.get("allow_private_targets", engagement.allow_private_targets)

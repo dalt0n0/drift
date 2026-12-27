@@ -22,6 +22,8 @@ class SslyzePlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=120,
         safe_mode_allowed=True,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

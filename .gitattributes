@@ -1,0 +1,2 @@
+# Shell scripts and the files that Linux containers read must not get Windows line endings
+*.sh text eol=lf

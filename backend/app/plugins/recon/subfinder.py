@@ -20,6 +20,8 @@ class SubfinderPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        target_form="domain",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

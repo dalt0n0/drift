@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 
@@ -13,6 +14,37 @@ logger = structlog.get_logger(__name__)
 
 # Grace period before SIGKILL after SIGTERM
 _KILL_GRACE_SECONDS = 5
+# Longest single line of output. Some tools print a whole report as one line.
+_MAX_LINE_BYTES = 32 * 1024 * 1024
+# Output kept in memory per stream. The rest is read and dropped.
+_MAX_OUTPUT_CHARS = 64 * 1024 * 1024
+
+# Stopping "docker exec" leaves the program running inside the container. So start it as
+# the leader of its own process group, and remember the group's number to stop it later.
+# "timeout" ends it even if this worker disappears.
+_START_SCRIPT = 'echo $PPID > "$0"; "$@"; r=$?; rm -f "$0"; exit $r'
+# "kill -s", because dash (the usual /bin/sh) does not accept "kill -TERM -- -123".
+# The file may be missing for a moment if the program is only just starting.
+_KILL_SCRIPT = (
+    'for i in 1 2 3 4 5; do [ -f "$0" ] && break; sleep 0.2; done; [ -f "$0" ] || exit 0; '
+    'g=$(cat "$0"); rm -f "$0"; kill -s TERM -- "-$g" 2>/dev/null; '
+    'for i in 1 2 3 4 5; do kill -s 0 -- "-$g" 2>/dev/null || exit 0; sleep 1; done; '
+    'kill -s KILL -- "-$g" 2>/dev/null; exit 0'
+)
+
+
+def container_command(container: str, cmd: list[str], pid_file: str, timeout: int) -> list[str]:
+    """Wrap a command so that it runs in the tools container and can be stopped there."""
+    return [
+        *("docker", "exec", "-i", container),
+        *("setsid", "-w", "timeout", "-k", "5", str(timeout)),
+        *("sh", "-c", _START_SCRIPT, pid_file),
+        *cmd,
+    ]
+
+
+def container_kill_command(container: str, pid_file: str) -> list[str]:
+    return ["docker", "exec", container, "sh", "-c", _KILL_SCRIPT, pid_file]
 
 
 @dataclass
@@ -87,10 +119,14 @@ class ToolRunner:
 
         # Route execution through the tools container if configured
         tool_name = cmd[0]
+        kill_command: list[str] | None = None
         if self.tools_container:
-            cmd = ["docker", "exec", "-i", self.tools_container] + cmd
+            pid_file = f"/tmp/drift-{uuid.uuid4().hex}.pid"
+            kill_command = container_kill_command(self.tools_container, pid_file)
+            cmd = container_command(self.tools_container, cmd, pid_file, self.timeout + 10)
 
-        logger.info("tool_runner.start", cmd=tool_name, args=cmd[1:], timeout=self.timeout)
+        # Arguments can hold passwords, so they are not logged
+        logger.info("tool_runner.start", cmd=tool_name, timeout=self.timeout)
         await self._emit({"type": "progress", "tool": tool_name, "status": "starting"})
 
         start_time = time.monotonic()
@@ -106,6 +142,7 @@ class ToolRunner:
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
                 cwd=cwd,
+                limit=_MAX_LINE_BYTES,
             )
         except FileNotFoundError:
             raise ToolRunnerError(f"Binary not found: {tool_name}")
@@ -119,12 +156,18 @@ class ToolRunner:
             lines_buf: list[str],
             stream_name: str,
         ) -> None:
+            kept = 0
             while True:
-                line_bytes = await stream.readline()
+                try:
+                    line_bytes = await stream.readline()
+                except ValueError:
+                    continue  # longer than the limit; asyncio has dropped it
                 if not line_bytes:
                     break
-                line = line_bytes.decode("utf-8", errors="replace").rstrip("\n")
-                lines_buf.append(line)
+                line = line_bytes.decode("utf-8", errors="replace").rstrip("\r\n")
+                kept += len(line)
+                if kept <= _MAX_OUTPUT_CHARS:
+                    lines_buf.append(line)
                 if stream_stdout and stream_name == "stdout":
                     await self._emit({"type": "output", "tool": tool_name, "line": line})
 
@@ -162,10 +205,18 @@ class ToolRunner:
                     "message": f"Timed out after {self.timeout}s",
                 }
             )
-            await self._graceful_kill(proc)
+            await self._kill(proc, kill_command)
+            await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+        except asyncio.CancelledError:
+            logger.info("tool_runner.cancelled", cmd=tool_name)
+            await asyncio.shield(self._kill(proc, kill_command))
+            raise
 
         duration = time.monotonic() - start_time
         exit_code = proc.returncode if proc.returncode is not None else -1
+        # "timeout" in the container reports 124, or 137 if it had to kill
+        if kill_command and exit_code in (124, 137) and duration >= self.timeout:
+            timed_out = True
 
         result = ToolResult(
             exit_code=exit_code,
@@ -197,6 +248,21 @@ class ToolRunner:
         )
 
         return result
+
+    async def _kill(self, proc: asyncio.subprocess.Process, kill_command: list[str] | None) -> None:
+        """Stop the tool: inside the container first, then the local process."""
+        if kill_command:
+            try:
+                killer = await asyncio.create_subprocess_exec(
+                    *kill_command,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                )
+                await asyncio.wait_for(killer.wait(), timeout=_KILL_GRACE_SECONDS * 3)
+            except (OSError, TimeoutError) as e:
+                logger.error("tool_runner.container_kill_failed", error=str(e))
+        await self._graceful_kill(proc)
 
     @staticmethod
     async def _graceful_kill(proc: asyncio.subprocess.Process) -> None:

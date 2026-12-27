@@ -25,6 +25,7 @@ class ScoutSuitePlugin(BasePlugin):
         rate_limit=1,
         timeout_seconds=3600,
         safe_mode_allowed=True,
+        experimental=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

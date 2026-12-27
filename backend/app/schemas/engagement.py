@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from app.core.permissions import RoleName
 from app.models.engagement import EngagementStatus
@@ -54,6 +54,9 @@ class EngagementUpdateRequest(BaseModel):
     start_date: UtcDatetime | None = None
     end_date: UtcDatetime | None = None
     allow_private_targets: bool | None = None
+    max_concurrent_runs: int | None = Field(default=None, ge=1, le=20)
+    max_requests_per_second: int | None = Field(default=None, ge=1, le=10_000)
+    max_tool_minutes: int | None = Field(default=None, ge=1, le=1440)
 
     model_config = {"use_enum_values": True}
 
@@ -76,6 +79,9 @@ class EngagementResponse(BaseModel):
     authorization_confirmed_at: datetime | None
     authorization_confirmed_by: uuid.UUID | None
     allow_private_targets: bool
+    max_concurrent_runs: int
+    max_requests_per_second: int | None
+    max_tool_minutes: int | None
     created_at: datetime
     updated_at: datetime
 
@@ -157,7 +163,8 @@ class ScopeItemBatchRequest(BaseModel):
 class RunCreateRequest(BaseModel):
     plugin_names: list[str] | None = None
     safe_mode: bool = False
-    params: dict | None = None  # Per-run parameters (target, flags, etc.)
+    params: dict | None = None  # target, plus the parameters each tool accepts
+    chain: bool = True  # also test what earlier tools discover, within scope
 
 
 class RunResponse(BaseModel):
@@ -172,6 +179,21 @@ class RunResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     error_message: str | None
+
+    model_config = {"from_attributes": True}
+
+    @field_validator("pipeline_config")
+    @classmethod
+    def hide_secrets(cls, v: dict | None) -> dict | None:
+        return {k: x for k, x in v.items() if k != "secrets"} if v else v
+
+
+class RunEventResponse(BaseModel):
+    id: int
+    created_at: datetime
+    step: str | None
+    kind: Literal["output", "status", "error"]
+    text: str
 
     model_config = {"from_attributes": True}
 
@@ -191,6 +213,7 @@ class DryRunResponse(BaseModel):
     total_plugins: int
     authorization_confirmed: bool
     authorization_issues: list[str]
+    problems: list[str]  # why the run would be refused
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +227,9 @@ class ModuleResponse(BaseModel):
     category: str
     is_intrusive: bool
     safe_mode_allowed: bool
+    experimental: bool
+    target_form: str
+    params: list[str]
     timeout_seconds: int
     rate_limit: int
     inputs: list[str]

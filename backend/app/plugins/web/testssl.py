@@ -33,6 +33,7 @@ class TestsslPlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        target_form="host",
     )
 
     def build_command(self, inputs: dict) -> list[str]:

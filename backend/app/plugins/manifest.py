@@ -21,6 +21,10 @@ class PluginManifest:
     rate_limit: int = 0  # max concurrent executions (0 = unlimited)
     timeout_seconds: int = 300  # default timeout
     safe_mode_allowed: bool = True  # can run in safe (non-intrusive) mode
+    # What it takes: "domain", "host" (a name or address), "url", or "any" of them
+    target_form: str = "any"
+    multi_target: bool = False  # one command can take several targets
+    experimental: bool = False  # not yet checked against the real tool's output
 
 
 class CyclicDependencyError(Exception):

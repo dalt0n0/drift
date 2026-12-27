@@ -1,358 +1,488 @@
-"""Run executor: executes an EngagementRun's plugin pipeline as a background task."""
+"""Claims queued runs from the database and executes their tools.
+
+The ``engagement_runs`` table is the queue, so runs survive restarts. A worker owns a
+run through its ``worker_token`` and keeps ``heartbeat_at`` fresh. When a worker dies,
+the heartbeat goes stale and another one continues from the last finished step.
+"""
 
 from __future__ import annotations
 
-import re
+import asyncio
+import json
+import time
 import uuid
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import structlog
+from sqlalchemy import func, or_, select, text, update
+from sqlalchemy.orm import aliased
 
-from app.database import AsyncSessionLocal
+from app import database
+from app.config import get_settings
+from app.core import secretbox
+from app.models.asset import Asset, AssetKind
 from app.models.engagement import Engagement
-from app.models.finding import Finding, FindingSeverity, FindingStatus
+from app.models.finding import Finding
 from app.models.run import EngagementRun, RunStatus
-from app.plugins.params import params_for
-from app.plugins.scope_guard import ScopePolicy
+from app.plugins.params import PLUGIN_PARAMS, params_for, target_kind
+from app.plugins.scope_guard import ScopePolicy, ScopeViolationError
+from app.services import results
+from app.services.run_events import RunLog
 from app.services.run_policy import engagement_block_reason, plugin_block_reason
 
 logger = structlog.get_logger(__name__)
 
-# Maximum log lines kept in checkpoint (prevents unbounded growth)
-_MAX_LOG_LINES = 2000
-
-_NOISE_RE = re.compile(
-    r"(\d+\s+errors?\s+and\s+\d+\s+items?\s+reported"
-    r"|\d+\s+host.{0,20}test"
-    r"|\d{2}:\d{2}:\d{2}"
-    r"|\d{4}-\d{2}-\d{2}"
-    r"|\bend\s+time\b|\bstart\s+time\b"
-    r"|\btarget\s+(ip|hostname|port)\b"
-    r"|\bnmap\s+scan\s+report\b"
-    r"|\bnikto\s+v\b)",
-    re.IGNORECASE,
-)
+HEARTBEAT_SECONDS = 2.0
+_STALE_AFTER = timedelta(seconds=60)
+_MAX_ATTEMPTS = 3
+# Most targets one step takes from what earlier steps discovered
+MAX_CHAINED_TARGETS = 100
+# Any fixed number works, as long as nothing else in the database uses it.
+_CLAIM_LOCK = 0x44524946_51
 
 
-async def _create_suggested_findings(
-    db,
-    run,
-    plugin_name: str,
-    result: dict,
-    target: str,
-) -> int:
-    """Create suggested Finding records from parsed plugin output."""
-    parsed = result.get("parsed", {})
-    if not parsed:
-        return 0
+@dataclass(frozen=True)
+class Claim:
+    run_id: uuid.UUID
+    token: uuid.UUID
 
-    created = 0
-    findings_data = parsed.get("findings", [])
 
-    for item in findings_data:
-        if not isinstance(item, dict):
-            continue
-        msg = item.get("msg", "") or item.get("title", "") or item.get("description", "")
-        if not msg or len(msg) < 15:
-            continue
-        if _NOISE_RE.search(msg):
-            continue
+class ClaimLostError(Exception):
+    """The run was cancelled, or another worker has taken it over."""
 
-        # Determine severity
-        raw_sev = item.get("severity", "info")
-        try:
-            sev = FindingSeverity(raw_sev).value
-        except ValueError:
-            sev = FindingSeverity.info.value
 
-        title = msg[:256] if len(msg) > 256 else msg
-        description = msg
+# ── Queue ────────────────────────────────────────────────────────────────────
 
-        # Add URL/path context to description if available
-        path = item.get("path", "") or item.get("url", "")
-        if path and path not in description:
-            description = f"{description}\n\nPath: {path}"
 
-        finding = Finding(
-            engagement_id=run.engagement_id,
-            run_id=run.id,
-            title=title,
-            description=description,
-            severity=sev,
-            affected_target=target or item.get("url", "") or item.get("path", ""),
-            status=FindingStatus.suggested.value,
-            discovered_by=f"auto:{plugin_name}",
-            evidence={"raw": item, "plugin": plugin_name},
+async def claim_next() -> Claim | None:
+    """Take the oldest run that may start now, or None."""
+    now = datetime.now(UTC)
+    async with database.AsyncSessionLocal() as db:
+        # One worker chooses at a time, or two could pass the same limit together
+        await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _CLAIM_LOCK})
+
+        stale = (
+            EngagementRun.status == RunStatus.running.value,
+            or_(
+                EngagementRun.heartbeat_at.is_(None),
+                EngagementRun.heartbeat_at < now - _STALE_AFTER,
+            ),
         )
-        db.add(finding)
-        created += 1
+        await db.execute(
+            update(EngagementRun)
+            .where(*stale, EngagementRun.attempts >= _MAX_ATTEMPTS)
+            .values(
+                status=RunStatus.failed.value,
+                completed_at=now,
+                worker_token=None,
+                error_message=f"The worker stopped {_MAX_ATTEMPTS} times during this run.",
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await db.execute(
+            update(EngagementRun)
+            .where(*stale)
+            .values(status=RunStatus.pending.value, worker_token=None)
+            .execution_options(synchronize_session=False)
+        )
 
-    if created:
-        await db.flush()
-    return created
-
-
-async def _is_cancelled(db, run: EngagementRun) -> bool:
-    """Re-read the run's status, which the API may have changed."""
-    await db.refresh(run, attribute_names=["status"])
-    return run.status == RunStatus.cancelled.value
-
-
-async def execute_run(run_id: uuid.UUID) -> None:
-    """Background task: execute all plugins for a pending run.
-
-    Opens its own DB session so it can safely run outside the request lifecycle.
-    """
-    async with AsyncSessionLocal() as db:
-        try:
-            run = await db.get(EngagementRun, run_id)
-            if not run:
-                logger.error("run_executor.run_not_found", run_id=str(run_id))
-                return
-
-            if run.status != RunStatus.pending.value:
-                logger.warning(
-                    "run_executor.skip_non_pending",
-                    run_id=str(run_id),
-                    status=run.status,
-                )
-                return
-
-            # Transition to running
+        active = aliased(EngagementRun)
+        running = (
+            select(func.count(active.id))
+            .where(
+                active.engagement_id == EngagementRun.engagement_id,
+                active.status == RunStatus.running.value,
+            )
+            .scalar_subquery()
+        )
+        run = await db.scalar(
+            select(EngagementRun)
+            .join(Engagement, Engagement.id == EngagementRun.engagement_id)
+            .where(
+                EngagementRun.status == RunStatus.pending.value,
+                running < Engagement.max_concurrent_runs,
+            )
+            .order_by(EngagementRun.created_at)
+            .limit(1)
+            .with_for_update(of=EngagementRun)
+        )
+        claim = None
+        if run is not None:
+            claim = Claim(run.id, uuid.uuid4())
             run.status = RunStatus.running.value
-            run.started_at = datetime.now(UTC)
-            run.checkpoint = {
-                "completed_plugins": [],
-                "current_plugin": None,
-                "logs": [],
-                "results": {},
-            }
-            await db.commit()
-            await db.refresh(run)
+            run.worker_token = claim.token
+            run.heartbeat_at = now
+            run.attempts += 1
+            run.started_at = run.started_at or now
+            run.completed_at = None
+        await db.commit()
+        return claim
 
-            pipeline_cfg = run.pipeline_config or {}
-            plugin_names: list[str] = pipeline_cfg.get("plugins", [])
-            params: dict = pipeline_cfg.get("params", {})
-            target: str = params.get("target", "")
 
-            if not plugin_names:
-                logger.warning("run_executor.no_plugins", run_id=str(run_id))
-                run.status = RunStatus.failed.value
-                run.error_message = "No plugins configured in pipeline."
-                run.completed_at = datetime.now(UTC)
-                await db.commit()
-                return
-
-            logger.info(
-                "run_executor.start",
-                run_id=str(run_id),
-                plugins=plugin_names,
-                target=target,
+async def _update(claim: Claim, **values) -> None:
+    """Change the run, but only while it is still ours."""
+    async with database.AsyncSessionLocal() as db:
+        changed = await db.execute(
+            update(EngagementRun)
+            .where(
+                EngagementRun.id == claim.run_id,
+                EngagementRun.worker_token == claim.token,
+                EngagementRun.status == RunStatus.running.value,
             )
+            .values(heartbeat_at=datetime.now(UTC), **values)
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+    if changed.rowcount != 1:
+        raise ClaimLostError
 
-            from app.plugins.registry import get_plugin_class
 
-            results: dict[str, dict] = {}
-            errors: list[str] = []
+async def run_next() -> bool:
+    """Claim and execute one run. Returns False if none was waiting."""
+    claim = await claim_next()
+    if claim is None:
+        return False
+    await process(claim)
+    return True
 
-            # Shared in-memory log buffer — flushed to checkpoint after each plugin
-            log_lines: list[str] = []
 
-            def _make_publish(plugin_name: str):
-                """Return an async publish callback that appends to log_lines."""
-
-                async def publish(event: dict) -> None:
-                    evt_type = event.get("type", "")
-                    tool = event.get("tool", plugin_name)
-                    if evt_type == "output":
-                        line = event.get("line", "")
-                        if line:
-                            log_lines.append(line)
-                    elif evt_type == "progress":
-                        status = event.get("status", "")
-                        if status:
-                            log_lines.append(f"[{tool}] {status}")
-                    elif evt_type == "error":
-                        msg = event.get("message", "error")
-                        log_lines.append(f"[{tool}] ERROR: {msg}")
-
-                return publish
-
-            for plugin_name in plugin_names:
-                if await _is_cancelled(db, run):
-                    log_lines.append("Run cancelled. Remaining tools were not started.")
-                    break
-
-                # Update checkpoint: mark plugin as current
-                run.checkpoint = {
-                    **run.checkpoint,
-                    "current_plugin": plugin_name,
-                    "logs": log_lines[-_MAX_LOG_LINES:],
-                }
-                await db.commit()
-
-                plugin_cls = get_plugin_class(plugin_name)
-                if not plugin_cls:
-                    msg = f"Plugin '{plugin_name}' not found in registry."
-                    logger.warning(
-                        "run_executor.plugin_not_found",
-                        plugin=plugin_name,
-                        run_id=str(run_id),
-                    )
-                    errors.append(f"{plugin_name}: {msg}")
-                    log_lines.append(f"[{plugin_name}] ERROR: {msg}")
-                    continue
-
-                # Read the engagement and scope again for every tool: either may have
-                # changed since the run was requested.
-                engagement = await db.get(Engagement, run.engagement_id, populate_existing=True)
-                blocked = engagement_block_reason(engagement) or plugin_block_reason(
-                    engagement, plugin_name, plugin_cls.manifest.is_intrusive
-                )
-                if blocked:
-                    logger.warning(
-                        "run_executor.plugin_blocked",
-                        plugin=plugin_name,
-                        run_id=str(run_id),
-                        reason=blocked,
-                    )
-                    errors.append(f"{plugin_name}: blocked ({blocked})")
-                    log_lines.append(f"[{plugin_name}] BLOCKED: {blocked}")
-                    results[plugin_name] = {"status": "skipped", "reason": blocked}
-                    continue
-
+async def process(claim: Claim) -> None:
+    """Execute a claimed run, stopping within seconds if it is cancelled."""
+    logger.info("run.start", run_id=str(claim.run_id))
+    async with RunLog(claim.run_id) as log:
+        work = asyncio.create_task(_execute(claim, log))
+        last_beat = time.monotonic()
+        try:
+            while not (await asyncio.wait({work}, timeout=HEARTBEAT_SECONDS))[0]:
                 try:
-                    plugin = plugin_cls()
-                    inputs = {
-                        **params_for(plugin_name, params),
-                        "targets": [target] if target else [],
-                        "engagement_id": str(run.engagement_id),
-                    }
-                    scope = await ScopePolicy.load(db, engagement)
-
-                    log_lines.append(f"[{plugin_name}] Starting — target: {target or '(none)'}")
-
-                    result = await plugin.run(
-                        inputs=inputs,
-                        run_id=run.id,
-                        publish=_make_publish(plugin_name),
-                        scope=scope,
-                    )
-                    results[plugin_name] = result
-
-                    # If the plugin returned an error dict, surface it
-                    if result.get("status") == "error":
-                        # Prefer explicit error message, then last stderr line, then exit code
-                        stderr_tail = (result.get("stderr") or "").strip()
-                        stderr_last = stderr_tail.splitlines()[-1] if stderr_tail else ""
-                        err = (
-                            result.get("error")
-                            or stderr_last
-                            or f"exited with code {result.get('exit_code', '?')}"
-                        )
-                        errors.append(f"{plugin_name}: {err}")
-                        log_lines.append(f"[{plugin_name}] ERROR: {err}")
-                        # Emit all stderr lines for visibility
-                        for stderr_line in stderr_tail.splitlines():
-                            log_lines.append(f"  stderr: {stderr_line}")
-                    elif result.get("status") == "skipped":
-                        reason = result.get("reason", "unknown")
-                        errors.append(f"{plugin_name}: skipped ({reason})")
-                        log_lines.append(f"[{plugin_name}] SKIPPED: {reason}")
-                    else:
-                        duration = result.get("duration_seconds", 0)
-                        log_lines.append(
-                            f"[{plugin_name}] Done in {duration}s"
-                            + (
-                                f" — exit {result.get('exit_code')}"
-                                if result.get("exit_code") is not None
-                                else ""
-                            )
-                        )
-                        suggested_count = await _create_suggested_findings(
-                            db, run, plugin_name, result, target
-                        )
-                        if suggested_count:
-                            log_lines.append(
-                                f"[{plugin_name}] Created {suggested_count} suggested finding(s)"
-                            )
-
-                    logger.info(
-                        "run_executor.plugin_done",
-                        plugin=plugin_name,
-                        status=result.get("status"),
-                        run_id=str(run_id),
-                    )
-
+                    await _update(claim)
+                    last_beat = time.monotonic()
+                except ClaimLostError:
+                    raise
                 except Exception as exc:
-                    logger.error(
-                        "run_executor.plugin_error",
-                        plugin=plugin_name,
-                        error=str(exc),
-                        run_id=str(run_id),
-                    )
-                    err_msg = str(exc)
-                    errors.append(f"{plugin_name}: {err_msg}")
-                    log_lines.append(f"[{plugin_name}] EXCEPTION: {err_msg}")
-                    results[plugin_name] = {"status": "error", "error": err_msg}
-
-                # Mark plugin as completed; flush logs to checkpoint
-                completed = list(run.checkpoint.get("completed_plugins", []))
-                completed.append(plugin_name)
-                run.checkpoint = {
-                    **run.checkpoint,
-                    "completed_plugins": completed,
-                    "current_plugin": None,
-                    "logs": log_lines[-_MAX_LOG_LINES:],
-                }
-                await db.commit()
-
-            # Final status — skipped counts as an error for overall status
-            all_ok = not errors and all(
-                r.get("status") not in ("error", "skipped") for r in results.values()
-            )
-            if not await _is_cancelled(db, run):
-                run.status = RunStatus.completed.value if all_ok else RunStatus.failed.value
-                run.completed_at = datetime.now(UTC)
-            run.checkpoint = {
-                **run.checkpoint,
-                "current_plugin": None,
-                "results": {
-                    k: {ek: ev for ek, ev in v.items() if ek != "parsed"}
-                    for k, v in results.items()
-                },
-                "logs": log_lines[-_MAX_LOG_LINES:],
-            }
-            if errors:
-                run.error_message = "; ".join(errors[:5])
-
-            await db.commit()
-
-            logger.info(
-                "run_executor.finished",
-                run_id=str(run_id),
-                status=run.status,
-                plugins_run=len(results),
-                errors=len(errors),
-            )
-
+                    logger.warning("run.heartbeat_failed", error=str(exc))
+                    # Stop before another worker may take the run over
+                    if time.monotonic() - last_beat > _STALE_AFTER.total_seconds() / 2:
+                        raise ClaimLostError from exc
+            await work
+        except ClaimLostError:
+            await _stop(work)
+            log.add("status", "Stopped.")
+            logger.info("run.stopped", run_id=str(claim.run_id))
+        except asyncio.CancelledError:
+            # The worker is shutting down. Put the run back for the next worker.
+            await _stop(work)
+            log.add("status", "The worker is restarting. The run will continue shortly.")
+            await _give_back(claim)
+            raise
         except Exception as exc:
-            logger.error(
-                "run_executor.fatal_error",
-                run_id=str(run_id),
-                error=str(exc),
-            )
-            # Best-effort: mark the run as failed with an error message
+            logger.exception("run.crashed", run_id=str(claim.run_id))
+            log.add("error", f"Unexpected error: {exc}")
             try:
-                async with AsyncSessionLocal() as db2:
-                    run2 = await db2.get(EngagementRun, run_id)
-                    if run2 and run2.status in (
-                        RunStatus.pending.value,
-                        RunStatus.running.value,
-                    ):
-                        run2.status = RunStatus.failed.value
-                        run2.error_message = f"Executor crashed: {exc}"
-                        run2.completed_at = datetime.now(UTC)
-                        await db2.commit()
-            except Exception:
+                await _update(
+                    claim,
+                    status=RunStatus.failed.value,
+                    completed_at=datetime.now(UTC),
+                    error_message=f"Unexpected error: {exc}"[:2000],
+                )
+            except ClaimLostError:
                 pass
+
+
+async def _stop(work: asyncio.Task) -> None:
+    work.cancel()
+    await asyncio.gather(work, return_exceptions=True)
+
+
+async def _give_back(claim: Claim) -> None:
+    async with database.AsyncSessionLocal() as db:
+        await db.execute(
+            update(EngagementRun)
+            .where(
+                EngagementRun.id == claim.run_id,
+                EngagementRun.worker_token == claim.token,
+                EngagementRun.status == RunStatus.running.value,
+            )
+            .values(
+                status=RunStatus.pending.value,
+                worker_token=None,
+                attempts=EngagementRun.attempts - 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+
+
+# ── Steps ────────────────────────────────────────────────────────────────────
+
+
+async def _execute(claim: Claim, log: RunLog) -> None:
+    async with database.AsyncSessionLocal() as db:
+        run = await db.get(EngagementRun, claim.run_id)
+    config = run.pipeline_config or {}
+    steps: list[str] = config.get("plugins") or []
+    params: dict = dict(config.get("params") or {})
+    if config.get("secrets"):
+        params |= json.loads(secretbox.decrypt(config["secrets"]))
+
+    checkpoint = {
+        "completed_plugins": list((run.checkpoint or {}).get("completed_plugins") or []),
+        "current_plugin": None,
+        "results": dict((run.checkpoint or {}).get("results") or {}),
+    }
+
+    for step in steps:
+        if step in checkpoint["completed_plugins"]:
+            continue
+        checkpoint["current_plugin"] = step
+        await _update(claim, checkpoint=checkpoint)
+
+        try:
+            result = await _run_step(run, step, params, bool(config.get("chain", True)), log)
+        except Exception as exc:
+            logger.exception("run.step_failed", step=step, run_id=str(claim.run_id))
+            result = {"status": "error", "error": str(exc)}
+
+        message = result.get("error")
+        if result["status"] == "success":
+            log.add(
+                "status",
+                f"Done in {result.get('duration_seconds', 0)}s. New assets: "
+                f"{result['new_assets']}. New findings: {result['new_findings']}.",
+                step,
+            )
+        else:
+            log.add("error", f"{result['status'].capitalize()}: {message}", step)
+        checkpoint["results"][step] = results.clean(result)
+        checkpoint["completed_plugins"].append(step)
+        checkpoint["current_plugin"] = None
+        await _update(claim, checkpoint=checkpoint)
+
+    failed = [
+        f"{step}: {result.get('error') or result.get('status')}"
+        for step, result in checkpoint["results"].items()
+        if result.get("status") != "success"
+    ]
+    if not steps:
+        failed = ["No tools were selected."]
+    await _enrich(claim.run_id)
+    if config.get("retest_finding_id"):
+        await _finish_retest(uuid.UUID(config["retest_finding_id"]), run, ok=not failed, log=log)
+    await _update(
+        claim,
+        status=(RunStatus.failed if failed else RunStatus.completed).value,
+        completed_at=datetime.now(UTC),
+        error_message="; ".join(failed)[:2000] or None,
+    )
+    logger.info("run.finished", run_id=str(claim.run_id), failed_steps=len(failed))
+
+
+async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, log: RunLog) -> dict:
+    """Run one tool against everything it should look at, and save what it finds."""
+    from app.plugins.registry import get_plugin_class
+
+    plugin_cls = get_plugin_class(step)
+    if plugin_cls is None:
+        return {"status": "error", "error": "This tool is not installed on the server."}
+    manifest = plugin_cls.manifest
+
+    # Read the engagement and scope again for every tool: either may have changed
+    # since the run was requested.
+    async with database.AsyncSessionLocal() as db:
+        engagement = await db.get(Engagement, run.engagement_id)
+        scope = await ScopePolicy.load(db, engagement)
+        targets = await _targets(db, run, manifest, params.get("target", ""), scope, chain, log)
+    blocked = (
+        engagement_block_reason(engagement)
+        or plugin_block_reason(engagement, step, manifest.is_intrusive)
+        or _limit_problem(engagement, step, manifest.is_intrusive)
+    )
+    if blocked:
+        return {"status": "skipped", "error": blocked}
+
+    inputs = {**params_for(step, params), "engagement_id": str(run.engagement_id)}
+    if engagement.max_requests_per_second:
+        for name in ("rate", "rate_limit"):
+            if name in PLUGIN_PARAMS.get(step, {}):
+                limit = engagement.max_requests_per_second
+                inputs[name] = min(int(inputs.get(name, limit)), limit)
+    if engagement.max_tool_minutes:
+        inputs["max_seconds"] = engagement.max_tool_minutes * 60
+
+    async def publish(event: dict) -> None:
+        if event.get("type") == "output" and event.get("line"):
+            log.add("output", event["line"], step)
+
+    outcomes: list[dict] = []
+    batches = [targets] if manifest.multi_target or not targets else [[t] for t in targets]
+    for number, batch in enumerate(batches):
+        shown = ", ".join(batch[:3]) + (f" and {len(batch) - 3} more" if len(batch) > 3 else "")
+        log.add("status", f"Starting. Target: {shown or 'none'}", step)
+        outcome = await plugin_cls().run(
+            inputs={**inputs, "targets": batch, "part": number},
+            run_id=run.id,
+            publish=publish,
+            scope=scope,
+        )
+        parsed = outcome.pop("parsed", {}) or {}
+        async with database.AsyncSessionLocal() as db:
+            place = (run.engagement_id, run.id, step)
+            found_assets = results.assets_from(step, parsed)
+            found_issues = results.findings_from(step, parsed, batch[0] if batch else "")
+            outcome["new_assets"] = await results.save_assets(db, *place, found_assets)
+            outcome["new_findings"] = await results.save_findings(db, *place, found_issues)
+            await db.commit()
+        if outcome["status"] != "success" and not outcome.get("error"):
+            outcome["error"] = _reason(outcome)
+        outcomes.append(outcome)
+
+    return _merge(outcomes)
+
+
+def _limit_problem(engagement: Engagement, step: str, intrusive: bool) -> str | None:
+    if not engagement.max_requests_per_second or not intrusive:
+        return None
+    if {"rate", "rate_limit"} & PLUGIN_PARAMS.get(step, {}).keys():
+        return None
+    return (
+        f"The engagement is limited to {engagement.max_requests_per_second} requests per "
+        f"second, and '{step}' cannot keep to a limit."
+    )
+
+
+def _reason(outcome: dict) -> str:
+    if outcome.get("reason"):
+        return {
+            "no_valid_targets": "No target is allowed by the engagement scope.",
+        }.get(outcome["reason"], outcome["reason"])
+    if outcome.get("timed_out"):
+        return f"Timed out after {outcome.get('duration_seconds')}s. Results so far were kept."
+    lines = (outcome.get("stderr") or "").strip().splitlines()
+    return lines[-1] if lines else f"Exited with code {outcome.get('exit_code', '?')}."
+
+
+def _merge(outcomes: list[dict]) -> dict:
+    """One result for a tool that ran once per target."""
+    worst = next(
+        (o for status in ("error", "skipped") for o in outcomes if o["status"] == status),
+        outcomes[0],
+    )
+    return {
+        "status": worst["status"],
+        "error": worst.get("error"),
+        "exit_code": worst.get("exit_code"),
+        "duration_seconds": round(sum(o.get("duration_seconds") or 0 for o in outcomes), 2),
+        "artifacts": [name for o in outcomes for name in o.get("artifacts", [])],
+        "new_assets": sum(o.get("new_assets", 0) for o in outcomes),
+        "new_findings": sum(o.get("new_findings", 0) for o in outcomes),
+    }
+
+
+async def _targets(
+    db, run: EngagementRun, manifest, target: str, scope: ScopePolicy, chain: bool, log: RunLog
+) -> list[str]:
+    """The run's own target in the form this tool takes, plus what earlier steps found."""
+    if target_kind(manifest.name) != "host":
+        return [target] if target else []
+
+    form = manifest.target_form
+    base = target
+    if form in ("domain", "host") and "://" in target:
+        try:
+            base = scope.check(target).host
+        except ScopeViolationError:
+            pass  # the scope guard refuses it, with the reason
+    if not chain or form == "domain":
+        return [base] if base else []
+
+    async def discovered(kind: AssetKind) -> list[str]:
+        rows = await db.scalars(
+            select(Asset.value)
+            .where(Asset.run_id == run.id, Asset.kind == kind.value)
+            .order_by(Asset.first_seen_at, Asset.value)
+        )
+        return list(rows)
+
+    found = await discovered(AssetKind.web) if form == "url" else await discovered(AssetKind.host)
+    allowed, outside = [], 0
+    for value in found:
+        try:
+            scope.check(value)
+        except ScopeViolationError:
+            outside += 1
+        else:
+            allowed.append(value)
+    if outside:
+        log.add(
+            "status", f"Left out {outside} discovered target(s) outside the scope.", manifest.name
+        )
+
+    if form == "url" and allowed and "://" not in base:
+        base = ""  # the live web servers replace a bare host name
+    combined = list(dict.fromkeys([*([base] if base else []), *allowed]))
+    if len(combined) > MAX_CHAINED_TARGETS:
+        log.add(
+            "status",
+            f"Using the first {MAX_CHAINED_TARGETS} of {len(combined)} targets.",
+            manifest.name,
+        )
+    return combined[:MAX_CHAINED_TARGETS]
+
+
+# ── After the last step ──────────────────────────────────────────────────────
+
+
+async def _enrich(run_id: uuid.UUID) -> None:
+    """Add exploit likelihood (EPSS) and known-exploited status to findings with CVEs."""
+    if not get_settings().ENRICH_CVES:
+        return
+    from app.services.correlation import fetch_cisa_kev, fetch_epss
+
+    async with database.AsyncSessionLocal() as db:
+        findings = list(
+            await db.scalars(
+                select(Finding).where(
+                    Finding.run_id == run_id,
+                    Finding.epss_score.is_(None),
+                    func.cardinality(Finding.cve_ids) > 0,
+                )
+            )
+        )
+        if not findings:
+            return
+        cves = sorted({cve for f in findings for cve in f.cve_ids})
+        epss: dict[str, dict] = {}
+        for start in range(0, len(cves), 100):
+            epss |= await fetch_epss(cves[start : start + 100])
+        kev = await fetch_cisa_kev()
+        for finding in findings:
+            scores = [epss[c] for c in finding.cve_ids if c in epss]
+            if scores:
+                best = max(scores, key=lambda s: s["score"])
+                finding.epss_score, finding.epss_percentile = best["score"], best["percentile"]
+            finding.cisa_kev = any(kev.get(c) for c in finding.cve_ids)
+        await db.commit()
+
+
+async def _finish_retest(finding_id: uuid.UUID, run: EngagementRun, ok: bool, log: RunLog) -> None:
+    """Record whether the finding showed up again.
+
+    Its status is left to a person: a tool that could not reach the target also finds nothing.
+    """
+    async with database.AsyncSessionLocal() as db:
+        finding = await db.get(Finding, finding_id, with_for_update=True)
+        if finding is None or any(r.get("run_id") == str(run.id) for r in finding.retests):
+            return
+        seen = finding.last_seen_at is not None and finding.last_seen_at >= run.started_at
+        outcome = "still_present" if seen else "not_found" if ok else "inconclusive"
+        finding.retests = [
+            *finding.retests,
+            {
+                "run_id": str(run.id),
+                "at": datetime.now(UTC).isoformat(),
+                "outcome": outcome,
+            },
+        ]
+        await db.commit()
+    log.add("status", f"Retest of '{finding.title}': {outcome.replace('_', ' ')}.")

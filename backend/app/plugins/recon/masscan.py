@@ -20,6 +20,8 @@ class MasscanPlugin(BasePlugin):
         rate_limit=1,
         timeout_seconds=600,
         safe_mode_allowed=False,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

@@ -24,6 +24,7 @@ class FeroxbusterPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=600,
         safe_mode_allowed=False,
+        target_form="url",
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -50,7 +51,8 @@ class FeroxbusterPlugin(BasePlugin):
         if inputs.get("extensions"):
             cmd.extend(["--extensions", inputs["extensions"]])
         if inputs.get("rate_limit"):
-            cmd.extend(["--rate-limit", str(inputs["rate_limit"])])
+            # The limit is per directory scan, so allow only one at a time
+            cmd.extend(["--rate-limit", str(inputs["rate_limit"]), "--scan-limit", "1"])
         return cmd
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:

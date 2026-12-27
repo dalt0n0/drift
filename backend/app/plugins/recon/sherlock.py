@@ -20,6 +20,8 @@ class SherlockPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=120,
         safe_mode_allowed=True,
+        multi_target=True,
+        experimental=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

@@ -1,5 +1,3 @@
-version: "3.9"
-
 # ── E2E target environment ────────────────────────────────────────────────────
 # Spin up intentionally vulnerable apps as scan targets for the E2E suite.
 # Run alongside the main stack:

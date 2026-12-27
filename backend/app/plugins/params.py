@@ -95,7 +95,8 @@ _cloud_provider = _choice("aws", "azure", "gcp")
 PLUGIN_PARAMS: dict[str, dict[str, Validator]] = {
     # recon
     "theharvester": {"sources": _names},
-    "nmap": {"ports": _ports, "top_ports": _int(1, 65535)},
+    "httpx": {"rate": _int(1, 10_000)},
+    "nmap": {"ports": _ports, "top_ports": _int(1, 65535), "rate": _int(1, 10_000)},
     "masscan": {"ports": _ports, "rate": _int(1, 10_000)},
     "naabu": {"ports": _ports, "rate": _int(1, 10_000)},
     "rustscan": {
@@ -111,6 +112,7 @@ PLUGIN_PARAMS: dict[str, dict[str, Validator]] = {
         ),
         "templates": _templates,
         "exclude_templates": _templates,
+        "rate": _int(1, 10_000),
     },
     "zap": {"active_scan": _bool},
     "ffuf": {

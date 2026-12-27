@@ -20,6 +20,7 @@ class HttpxPlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -36,11 +37,16 @@ class HttpxPlugin(BasePlugin):
             "-threads",
             "50",
         ]
+        if inputs.get("rate"):
+            cmd.extend(["-rate-limit", str(inputs["rate"])])
         if len(targets) == 1:
             cmd.extend(["-u", targets[0]])
         else:
             cmd.extend(["-l", "/dev/stdin"])
         return cmd
+
+    def build_stdin(self, inputs: dict) -> str:
+        return "\n".join(inputs.get("targets", [])) + "\n"
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         import json

@@ -20,6 +20,7 @@ class AssetfinderPlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=120,
         safe_mode_allowed=True,
+        target_form="domain",
     )
 
     def build_command(self, inputs: dict) -> list[str]:

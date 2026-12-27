@@ -20,6 +20,8 @@ class NaabuPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=False,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -43,6 +45,9 @@ class NaabuPlugin(BasePlugin):
             cmd.extend(["-list", "/dev/stdin"])
 
         return cmd
+
+    def build_stdin(self, inputs: dict) -> str:
+        return "\n".join(inputs.get("targets", [])) + "\n"
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         import json

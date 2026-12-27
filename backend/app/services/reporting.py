@@ -34,7 +34,10 @@ def _jinja_env() -> Environment:
 
 
 def _remediation_text(finding: Any) -> str:
-    """Return generic remediation guidance based on finding title/severity."""
+    """The finding's own remediation, or general guidance based on its title and severity."""
+    own = finding.get("remediation") if isinstance(finding, dict) else finding.remediation
+    if own:
+        return own
     title = (getattr(finding, "title", "") or str(finding.get("title", ""))).lower()
 
     if "sql injection" in title or "sqli" in title:
@@ -104,6 +107,10 @@ def _finding_to_dict(f: Any) -> dict:
         "status": f.status,
         "discovered_by": f.discovered_by or "",
         "notes": f.notes,
+        "category": f.category,
+        "cwe": f.cwe,
+        "remediation": f.remediation,
+        "tags": list(f.tags or []),
         "created_at": f.created_at.isoformat()
         if hasattr(f.created_at, "isoformat")
         else str(f.created_at),
@@ -200,6 +207,11 @@ def render_html(
     return template.render(**ctx)
 
 
+def _refuse_url(url: str, *args: Any, **kwargs: Any) -> None:
+    """The templates load nothing, so any URL comes from scan data. Never fetch it."""
+    raise ValueError(f"Blocked while creating a PDF: {url[:100]}")
+
+
 def render_pdf(html: str) -> tuple[bytes, str]:
     """Convert an HTML string to PDF bytes using WeasyPrint.
 
@@ -212,7 +224,7 @@ def render_pdf(html: str) -> tuple[bytes, str]:
     try:
         from weasyprint import HTML as WeasyprintHTML
 
-        pdf = WeasyprintHTML(string=html).write_pdf()
+        pdf = WeasyprintHTML(string=html, url_fetcher=_refuse_url).write_pdf()
         return pdf, "application/pdf"
     except Exception as exc:
         logger.warning("reporting.pdf_fallback", reason=str(exc))
@@ -272,6 +284,13 @@ def generate_json_report(
     ), "application/json; charset=utf-8"
 
 
+def _plain_cell(value: Any) -> Any:
+    """Keep a spreadsheet from running text from a scan as a formula."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
 def generate_csv_report(
     engagement: Any,
     findings: list[Any],
@@ -291,6 +310,9 @@ def generate_csv_report(
         "affected_target",
         "discovered_by",
         "status",
+        "category",
+        "cwe",
+        "remediation",
         "cve_ids",
         "attack_technique_ids",
         "created_at",
@@ -303,7 +325,7 @@ def generate_csv_report(
         row["cve_ids"] = "|".join(f.get("cve_ids", []))
         row["attack_technique_ids"] = "|".join(f.get("attack_technique_ids", []))
         row["cisa_kev"] = "Yes" if f.get("cisa_kev") else "No"
-        writer.writerow(row)
+        writer.writerow({key: _plain_cell(value) for key, value in row.items()})
 
     return output.getvalue().encode("utf-8"), "text/csv; charset=utf-8"
 
@@ -393,36 +415,39 @@ def generate_sarif_report(
     ), "application/json; charset=utf-8"
 
 
+_CLIENT_FIELDS = (
+    *("id", "title", "description", "severity", "status", "affected_target", "remediation"),
+    *("category", "cwe", "cve_ids", "cisa_kev", "created_at"),
+    *("cvss_score", "cvss_vector", "epss_score", "epss_percentile"),
+)
+
+
+def redact_for_client(findings: list[Any]) -> list[dict]:
+    """Keep only what a client may see: no evidence, notes, tools or internal addresses."""
+    redacted = []
+    for finding in findings:
+        full = _finding_to_dict(finding)
+        public = {key: full[key] for key in _CLIENT_FIELDS if key in full}
+        public["affected_target"] = _redact_internal_target(full.get("affected_target") or "")
+        public["description"] = _redact_internal_target(
+            _sanitize_client_description(full.get("description") or "")
+        )
+        redacted.append(public)
+    return redacted
+
+
 def generate_client_report(
     engagement: Any,
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
 ) -> tuple[bytes, str]:
-    """Generate a redacted client-facing executive report.
-
-    Redacts: internal IPs, exploit details, tool command lines, HTTP request/response.
-    Shows: title, severity, affected_target, remediation guidance only.
-    """
-    # Redact findings
-    redacted: list[Any] = []
-    for f in findings:
-        fd = _finding_to_dict(f)
-        # Strip sensitive evidence
-        fd["evidence"] = {}
-        # Redact internal IPs from affected_target
-        fd["affected_target"] = _redact_internal_target(fd.get("affected_target", ""))
-        # Remove notes (may contain internal details)
-        fd["notes"] = None
-        # Remove raw CVE details from description for client view
-        fd["description"] = _sanitize_client_description(fd.get("description", ""))
-        redacted.append(fd)
-
+    """Generate a client-facing executive report without internal details."""
     html = render_html(
         "executive.html.jinja2",
         engagement,
-        redacted,
-        scope_items,
+        redact_for_client(findings),
+        [{**item, "notes": ""} for item in _scope_to_list(scope_items or [])],
         extra_ctx={"is_client_report": True},
     )
     if as_pdf:

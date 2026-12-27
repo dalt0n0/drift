@@ -22,6 +22,8 @@ class NmapPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=900,
         safe_mode_allowed=False,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -46,6 +48,8 @@ class NmapPlugin(BasePlugin):
         else:
             cmd.extend(["--top-ports", "1000"])  # default: top 1000 (faster than -p-)
 
+        if inputs.get("rate"):
+            cmd.extend(["--max-rate", str(inputs["rate"])])
         cmd.extend(targets)
         return cmd
 

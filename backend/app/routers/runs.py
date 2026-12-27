@@ -6,23 +6,28 @@ import math
 import uuid
 
 import structlog
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import Response
 from sqlalchemy import func, select
 
+from app.config import get_settings
 from app.core import audit as audit_svc
-from app.core.access import get_engagement
+from app.core.access import get_engagement, not_found, problem
 from app.core.access import get_run as load_run
 from app.core.deps import DB, CurrentUser
 from app.core.limits import RUN_LIMIT, limiter
 from app.core.permissions import Role, require_role
-from app.models.run import EngagementRun
+from app.models.run import EngagementRun, RunEvent
+from app.plugins.base import artifact_prefix
 from app.plugins.manifest import PluginNotFoundError
 from app.schemas.engagement import (
     DryRunResponse,
     RunCreateRequest,
+    RunEventResponse,
     RunListResponse,
     RunResponse,
 )
+from app.services import storage
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
 
 logger = structlog.get_logger(__name__)
@@ -41,7 +46,6 @@ async def create_run(
     request: Request,
     current_user: CurrentUser,
     db: DB,
-    background_tasks: BackgroundTasks,
 ):
     """Create a new run for an engagement."""
     require_role(current_user.role, Role.tester)
@@ -55,6 +59,7 @@ async def create_run(
             plugin_names=body.plugin_names,
             safe_mode=body.safe_mode,
             params=body.params,
+            chain=body.chain,
         )
     except PluginNotFoundError as e:
         raise HTTPException(
@@ -91,11 +96,6 @@ async def create_run(
         },
         request_id=request.headers.get("x-request-id"),
     )
-
-    # Fire background executor — runs plugins asynchronously after response is returned
-    from app.services.run_executor import execute_run
-
-    background_tasks.add_task(execute_run, run.id)
 
     return run
 
@@ -150,11 +150,15 @@ async def dry_run(
     await get_engagement(db, current_user, engagement_id)
 
     orch = OrchestratorService(db)
-    result = await orch.dry_run(
-        engagement_id=engagement_id,
-        plugin_names=body.plugin_names,
-        safe_mode=body.safe_mode,
-    )
+    try:
+        result = await orch.dry_run(
+            engagement_id=engagement_id,
+            plugin_names=body.plugin_names,
+            safe_mode=body.safe_mode,
+            params=body.params,
+        )
+    except PluginNotFoundError as e:
+        raise problem(422, "Unknown Tool", str(e))
 
     return DryRunResponse(**result)
 
@@ -181,7 +185,6 @@ async def retry_run(
     request: Request,
     current_user: CurrentUser,
     db: DB,
-    background_tasks: BackgroundTasks,
 ):
     """Create a fresh run with the same plugin/params configuration."""
     require_role(current_user.role, Role.tester)
@@ -211,10 +214,6 @@ async def retry_run(
         after_state={"retried_from": str(run_id)},
         request_id=request.headers.get("x-request-id"),
     )
-
-    from app.services.run_executor import execute_run
-
-    background_tasks.add_task(execute_run, run.id)
 
     return run
 
@@ -317,3 +316,48 @@ async def delete_run(
         request_id=request.headers.get("x-request-id"),
     )
     await db.delete(run)
+    # Its artifacts stay in storage, as evidence of what was done
+
+
+@router.get("/runs/{run_id}/events", response_model=list[RunEventResponse])
+async def list_run_events(
+    run_id: uuid.UUID,
+    current_user: CurrentUser,
+    db: DB,
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=1000, ge=1, le=5000),
+):
+    """A run's output after a given line. The WebSocket sends the same lines live."""
+    require_role(current_user.role, Role.viewer)
+    await load_run(db, current_user, run_id)
+    result = await db.scalars(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id, RunEvent.id > after)
+        .order_by(RunEvent.id)
+        .limit(limit)
+    )
+    return result.all()
+
+
+@router.get("/runs/{run_id}/artifacts/{name}", response_class=Response)
+async def download_artifact(run_id: uuid.UUID, name: str, current_user: CurrentUser, db: DB):
+    """Download the full output of one step."""
+    require_role(current_user.role, Role.viewer)
+    run = await load_run(db, current_user, run_id)
+    steps = ((run.checkpoint or {}).get("results") or {}).values()
+    # Only names the run itself recorded, so no other object can be requested
+    if name not in {a for step in steps for a in step.get("artifacts", [])}:
+        raise not_found("Artifact")
+    try:
+        content = await storage.get(
+            get_settings().MINIO_BUCKET_ARTIFACTS,
+            artifact_prefix(run.engagement_id, run.id) + name,
+        )
+    except storage.StorageError as e:
+        logger.error("artifact.read_failed", error=str(e))
+        raise problem(503, "Storage Unavailable", "The file could not be read. Try again.")
+    return Response(
+        content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

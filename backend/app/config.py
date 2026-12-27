@@ -47,9 +47,10 @@ class Settings(BaseSettings):
     AUDIT_LOG_PATH: str = "/var/drift/audit/audit.jsonl"
     AUDIT_RETENTION_DAYS: int = 365
 
-    # Celery
-    CELERY_BROKER_URL: str = "redis://:changeme@redis:6379/1"
-    CELERY_RESULT_BACKEND: str = "redis://:changeme@redis:6379/2"
+    # Scan worker: how many runs it works on at once
+    WORKER_CONCURRENCY: int = 2
+    # Look up CVEs at first.org (EPSS) and cisa.gov (KEV). Sends only CVE numbers.
+    ENRICH_CVES: bool = True
 
     # Reverse proxies allowed to set X-Forwarded-For (comma-separated IPs or CIDRs)
     TRUSTED_PROXIES: str = ""
@@ -62,9 +63,8 @@ class Settings(BaseSettings):
     ENABLE_CLOUD_MODULES: bool = False
 
     # Tools execution
-    # When set, ToolRunner prefixes all commands with `docker exec -i <name>` so
-    # tool binaries are executed inside the dedicated tools container rather than
-    # the API container (which has no tools installed).
+    # Only the worker uses this. When set, every tool is started inside this container
+    # with `docker exec`.
     # Set to the exact container name: e.g. "drift-tools-1" or "deploy_tools_1"
     TOOLS_CONTAINER: str = ""
 

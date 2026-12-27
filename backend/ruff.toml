@@ -7,6 +7,7 @@ select = ["E", "F", "I", "B", "UP", "ASYNC"]
 ignore = [
     "E501",  # the formatter handles line length; long strings may stay long
     "B008",  # FastAPI declares dependencies as argument defaults
+    "UP038",  # isinstance with a tuple is fine and faster
     "B904",  # an HTTPException raised in "except" is the response, not a crash
 ]
 

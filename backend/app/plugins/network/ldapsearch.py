@@ -25,6 +25,7 @@ class LdapsearchPlugin(BasePlugin):
         rate_limit=3,
         timeout_seconds=120,
         safe_mode_allowed=False,
+        target_form="host",
     )
 
     def build_command(self, inputs: dict) -> list[str]:

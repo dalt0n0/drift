@@ -76,16 +76,22 @@ ACCESS = {
     ("POST", f"{R}/resume"): T,
     ("POST", f"{R}/cancel"): T,
     ("DELETE", R): T,
+    ("GET", f"{R}/events"): V,
+    ("GET", f"{R}/artifacts/{{name}}"): V,
     ("GET", f"{E}/findings"): V,
     ("POST", f"{E}/findings"): T,
     ("GET", F): V,
     ("PATCH", F): T,
     ("DELETE", F): T,
+    ("POST", f"{E}/findings/bulk"): T,
+    ("POST", f"{F}/merge"): T,
+    ("POST", f"{F}/retest"): T,
+    ("GET", f"{E}/assets"): V,
+    ("POST", f"{E}/imports"): T,
     ("POST", "/api/findings/enrich-cves"): T,
     ("POST", "/api/findings/calculate-cvss"): V,
     # The body below asks for a technical report. Clients may fetch the client one.
     ("POST", "/api/reports/engagements/{engagement_id}/reports"): T,
-    ("GET", "/api/reports/engagements/{engagement_id}/reports/sbom"): V,
     ("GET", "/api/modules"): T,
     ("POST", "/api/organizations"): T,
     ("GET", "/api/organizations"): V,
@@ -109,6 +115,8 @@ BODIES = {
     ("POST", f"{E}/scope"): {"type": "domain", "value": "example.com"},
     ("POST", f"{E}/scope/batch"): {"items": []},
     ("POST", f"{E}/findings"): {"title": "t"},
+    ("POST", f"{E}/runs"): {"plugin_names": ["subfinder"], "params": {"target": "example.com"}},
+    ("POST", f"{F}/merge"): {"duplicate_ids": [str(uuid.uuid4())]},
     ("POST", "/api/findings/enrich-cves"): {"cve_ids": ["CVE-2021-44228"]},
     ("POST", "/api/findings/calculate-cvss"): {
         "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
@@ -145,12 +153,18 @@ async def _send(client: AsyncClient, route, user=None, ids=None):
         "key_id",
     ):
         path = path.replace(f"{{{name}}}", str((ids or {}).get(name, uuid.uuid4())))
+    path = path.replace("{name}", "nmap.stdout.txt")
     kwargs = {}
     if path.endswith("/authorization"):
         kwargs = {
             "files": {"file": ("letter.pdf", b"%PDF-1.7 letter", "application/pdf")},
             "data": {"signatory": "Jo Client"},
         }
+    elif path.endswith("/imports"):
+        kwargs = {"files": {"file": ("scan.xml", b"<nmaprun/>", "text/xml")}}
+    elif path.endswith("/findings/bulk"):
+        finding_id = str((ids or {}).get("finding_id", uuid.uuid4()))
+        kwargs = {"json": {"ids": [finding_id], "status": "open"}}
     elif method in ("POST", "PATCH"):
         kwargs = {"json": BODIES.get(route, {})}
     if user:
@@ -165,7 +179,6 @@ def no_side_effects(monkeypatch):
     async def nothing(*args, **kwargs):
         return {}
 
-    monkeypatch.setattr("app.services.run_executor.execute_run", nothing)
     monkeypatch.setattr("app.services.storage.put", nothing)
     for name in ("enrich_cves_batch", "fetch_epss", "fetch_cisa_kev"):
         monkeypatch.setattr(f"app.services.correlation.{name}", nothing)
@@ -242,6 +255,10 @@ async def test_members_can_reach_an_engagement(client, db, no_side_effects, rout
         assert resp.status_code == 403
     elif route == ("GET", f"{E}/authorization/letter"):
         assert "letter" in resp.json()["detail"]["detail"]
+    elif route in (("GET", f"{R}/artifacts/{{name}}"), ("POST", f"{F}/merge")):
+        # Allowed, but the file or the other finding does not exist
+        assert "engagement" not in resp.text.lower()
+        assert resp.status_code == 404
     else:
         assert resp.status_code not in (401, 403, 404), resp.text
 

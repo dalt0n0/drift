@@ -3,34 +3,48 @@
 from __future__ import annotations
 
 import math
+import re
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Request, status
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select, true
 
 from app.core import attack as attack_svc
 from app.core import audit as audit_svc
 from app.core import cvss as cvss_svc
-from app.core.access import get_engagement, get_run, not_found
+from app.core.access import get_engagement, get_run, may_see_engagement, not_found, problem
 from app.core.access import get_finding as load_finding
 from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.finding import Finding, FindingSeverity, FindingStatus
+from app.models.run import EngagementRun
+from app.models.user import User
+from app.plugins.manifest import PluginNotFoundError
+from app.plugins.params import params_for, target_kind
+from app.schemas.engagement import RunResponse
 from app.schemas.finding import (
     CVEEnrichRequest,
     CVEEnrichResponse,
     CVSSCalculateRequest,
     CVSSCalculateResponse,
+    FindingBulkRequest,
     FindingCreateRequest,
     FindingListResponse,
+    FindingMergeRequest,
     FindingResponse,
     FindingUpdateRequest,
 )
+from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["findings"])
+
+_CLEARABLE = {
+    *("cvss_score", "cvss_vector", "notes", "category", "cwe", "remediation", "assignee_id"),
+}
 
 # Most severe first. The enum lists them in that order.
 SEVERITY_ORDER = case({s.value: i for i, s in enumerate(FindingSeverity)}, value=Finding.severity)
@@ -52,48 +66,57 @@ async def list_findings(
     db: DB,
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    severity: FindingSeverity | None = Query(None),
-    status: FindingStatus | None = Query(None),
+    severity: list[FindingSeverity] = Query([]),
+    status: list[FindingStatus] = Query([]),
     tool: str | None = Query(None),
     cisa_kev: bool | None = Query(None),
+    assignee_id: uuid.UUID | None = Query(None),
+    q: str | None = Query(None, max_length=200),
 ):
-    """List findings for an engagement with filtering and pagination."""
+    """List findings, most severe first. Duplicates only appear when asked for."""
     require_role(current_user.role, Role.viewer)
     await get_engagement(db, current_user, engagement_id)
 
-    q = select(Finding).where(Finding.engagement_id == engagement_id)
-
-    if severity:
-        q = q.where(Finding.severity == severity.value)
-    if status:
-        q = q.where(Finding.status == status.value)
+    match = [Finding.engagement_id == engagement_id]
     if tool:
-        q = q.where(Finding.discovered_by == tool)
+        match.append(Finding.discovered_by == tool)
     if cisa_kev is not None:
-        q = q.where(Finding.cisa_kev == cisa_kev)
-
-    total_q = select(func.count()).select_from(q.subquery())
-    total = (await db.execute(total_q)).scalar_one()
-
-    q = q.order_by(SEVERITY_ORDER, Finding.created_at.desc(), Finding.id)
-    q = q.offset((page - 1) * page_size).limit(page_size)
-    rows = (await db.execute(q)).scalars().all()
-
-    # Compute by_severity for full result set (not just page)
-    sev_q = (
-        select(Finding.severity, func.count())
-        .where(Finding.engagement_id == engagement_id)
-        .group_by(Finding.severity)
+        match.append(Finding.cisa_kev == cisa_kev)
+    if assignee_id:
+        match.append(Finding.assignee_id == assignee_id)
+    if q:
+        columns = (Finding.title, Finding.affected_target, Finding.description)
+        match.append(or_(*(column.icontains(q, autoescape=True) for column in columns)))
+    by_severity_filter = Finding.severity.in_([s.value for s in severity]) if severity else true()
+    by_status_filter = (
+        Finding.status.in_([s.value for s in status])
+        if status
+        else Finding.status != FindingStatus.duplicate.value
     )
-    sev_rows = (await db.execute(sev_q)).all()
-    by_severity = {s: c for s, c in sev_rows}
 
+    # Each group's counts ignore its own filter, so the UI can show them next to the choices
+    async def count(column, other_filter) -> dict[str, int]:
+        rows = await db.execute(
+            select(column, func.count()).where(*match, other_filter).group_by(column)
+        )
+        return dict(rows.tuples().all())
+
+    match_all = [*match, by_severity_filter, by_status_filter]
+    total = await db.scalar(select(func.count(Finding.id)).where(*match_all))
+    rows = await db.scalars(
+        select(Finding)
+        .where(*match_all)
+        .order_by(SEVERITY_ORDER, Finding.created_at.desc(), Finding.id)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
     return FindingListResponse(
         findings=[FindingResponse.model_validate(r) for r in rows],
         total=total,
         page=page,
         pages=max(1, math.ceil(total / page_size)),
-        by_severity=by_severity,
+        by_severity=await count(Finding.severity, by_status_filter),
+        by_status=await count(Finding.status, by_severity_filter),
     )
 
 
@@ -119,6 +142,8 @@ async def create_finding(
         if run.engagement_id != engagement_id:
             raise not_found("Run")
 
+    await _check_assignee(db, engagement_id, body.assignee_id)
+
     # Auto-tag ATT&CK techniques if not provided
     attack_ids = body.attack_technique_ids
     if not attack_ids:
@@ -142,6 +167,11 @@ async def create_finding(
         status="open",
         discovered_by=body.discovered_by,
         notes=body.notes,
+        category=body.category,
+        cwe=body.cwe,
+        remediation=body.remediation,
+        assignee_id=body.assignee_id,
+        tags=body.tags,
         deduplicated_from=[],
     )
     db.add(finding)
@@ -197,8 +227,19 @@ async def update_finding(
     require_role(current_user.role, Role.tester)
     finding = await load_finding(db, current_user, finding_id)
 
-    before_state = {"severity": finding.severity, "status": finding.status}
-    changed = body.model_dump(exclude_none=True)
+    changed = {
+        key: value
+        for key, value in body.model_dump(exclude_unset=True).items()
+        # Only these may be cleared
+        if value is not None or key in _CLEARABLE
+    }
+    await _check_assignee(db, finding.engagement_id, changed.get("assignee_id"))
+    if changed.get("cvss_vector"):
+        try:
+            changed["cvss_score"] = cvss_svc.calculate(changed["cvss_vector"])["score"]
+        except cvss_svc.CVSSParseError as exc:
+            raise problem(422, "Invalid CVSS Vector", str(exc))
+    before_state = _audit_state({key: getattr(finding, key) for key in changed})
 
     for field, value in changed.items():
         setattr(finding, field, value)
@@ -213,7 +254,7 @@ async def update_finding(
         resource_type="finding",
         resource_id=str(finding.id),
         before_state=before_state,
-        after_state=changed,
+        after_state=_audit_state(changed),
         request_id=request.headers.get("x-request-id"),
     )
     await db.commit()
@@ -248,6 +289,204 @@ async def delete_finding(
     )
     await db.delete(finding)
     await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Triage
+# ---------------------------------------------------------------------------
+
+
+@router.post("/engagements/{engagement_id}/findings/bulk", response_model=list[FindingResponse])
+async def bulk_update_findings(
+    engagement_id: uuid.UUID,
+    body: FindingBulkRequest,
+    request: Request,
+    current_user: CurrentUser,
+    db: DB,
+):
+    """Accept, reject, assign or re-rate several findings."""
+    require_role(current_user.role, Role.tester)
+    await get_engagement(db, current_user, engagement_id)
+    changed = {
+        key: value
+        for key, value in body.model_dump(exclude_unset=True, exclude={"ids"}).items()
+        if value is not None or key == "assignee_id"
+    }
+    if not changed:
+        raise problem(422, "Nothing To Change", "Choose a status, severity or assignee.")
+    await _check_assignee(db, engagement_id, changed.get("assignee_id"))
+
+    findings = await _load_many(db, engagement_id, body.ids)
+    before = [
+        {"id": str(f.id), **_audit_state({key: getattr(f, key) for key in changed})}
+        for f in findings
+    ]
+    for finding in findings:
+        for key, value in changed.items():
+            setattr(finding, key, value)
+        finding.updated_at = datetime.now(UTC)
+    await _audit(
+        db,
+        request,
+        current_user,
+        "finding.bulk_update",
+        engagement_id,
+        before_state={"findings": before},
+        after_state=_audit_state(changed),
+    )
+    return findings
+
+
+@router.post("/findings/{finding_id}/merge", response_model=FindingResponse)
+async def merge_findings(
+    finding_id: uuid.UUID,
+    body: FindingMergeRequest,
+    request: Request,
+    current_user: CurrentUser,
+    db: DB,
+):
+    """Merge duplicates into this finding.
+
+    The duplicates are kept with the status "duplicate", so that a later scan does not
+    report them again.
+    """
+    require_role(current_user.role, Role.tester)
+    finding = await load_finding(db, current_user, finding_id)
+    if finding_id in body.duplicate_ids:
+        raise problem(422, "Invalid Merge", "A finding cannot be merged into itself.")
+    if finding.status == FindingStatus.duplicate.value:
+        raise problem(422, "Invalid Merge", "This finding is itself a duplicate.")
+    duplicates = await _load_many(db, finding.engagement_id, body.duplicate_ids)
+
+    everything = [finding, *duplicates]
+    merged = {*finding.deduplicated_from, *(d.id for d in duplicates)}
+    merged |= {old for d in duplicates for old in d.deduplicated_from}
+    finding.deduplicated_from = sorted(merged, key=str)
+    finding.cve_ids = sorted({cve for f in everything for cve in f.cve_ids})
+    finding.tags = sorted({tag for f in everything for tag in f.tags})
+    finding.cisa_kev = any(f.cisa_kev for f in everything)
+    finding.updated_at = datetime.now(UTC)
+    for duplicate in duplicates:
+        duplicate.status = FindingStatus.duplicate.value
+        duplicate.updated_at = datetime.now(UTC)
+    await _audit(
+        db,
+        request,
+        current_user,
+        "finding.merge",
+        finding.engagement_id,
+        after_state={"into": str(finding.id), "duplicates": [str(d.id) for d in duplicates]},
+    )
+    return finding
+
+
+@router.post(
+    "/findings/{finding_id}/retest",
+    response_model=RunResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def retest_finding(
+    finding_id: uuid.UUID, request: Request, current_user: CurrentUser, db: DB
+):
+    """Run the tool that found this again. The outcome is added to the finding's retests."""
+    require_role(current_user.role, Role.tester)
+    finding = await load_finding(db, current_user, finding_id)
+    tool = str(finding.evidence.get("plugin") or "")
+    source = await db.get(EngagementRun, finding.run_id) if finding.run_id else None
+    if not finding.fingerprint or source is None or not source.pipeline_config:
+        raise problem(
+            409,
+            "Cannot Retest",
+            "Only a finding from a scan whose run still exists can be retested.",
+        )
+
+    orch = OrchestratorService(db)
+    try:
+        params = orch.stored_params(source)
+        params = {
+            **params_for(tool, params),
+            "target": _retest_target(tool, finding.affected_target, params.get("target", "")),
+        }
+        run = await orch.create_run(
+            engagement_id=finding.engagement_id,
+            triggered_by=current_user.id,
+            plugin_names=[tool],
+            params=params,
+            chain=False,
+            retest_finding_id=finding.id,
+        )
+    except PluginNotFoundError:
+        raise problem(409, "Cannot Retest", f"The tool '{tool}' is not available.")
+    except AuthorizationNotConfirmedError as e:
+        raise problem(403, "Authorization Required", str(e))
+    await _audit(
+        db,
+        request,
+        current_user,
+        "finding.retest",
+        finding.engagement_id,
+        after_state={"finding_id": str(finding.id), "run_id": str(run.id)},
+    )
+    return run
+
+
+def _retest_target(tool: str, affected: str, original: str) -> str:
+    """The target that makes the tool look at the same place again."""
+    if target_kind(tool) != "host" or affected.startswith(original.rstrip("/")):
+        return original
+    if "://" in affected:
+        parts = urlsplit(affected)
+        return f"{parts.scheme}://{parts.netloc}"
+    return re.sub(r":\d+$", "", affected) if affected.count(":") == 1 else affected
+
+
+async def _load_many(db: DB, engagement_id: uuid.UUID, ids: list[uuid.UUID]) -> list[Finding]:
+    rows = await db.scalars(
+        select(Finding)
+        .where(Finding.engagement_id == engagement_id, Finding.id.in_(ids))
+        .order_by(Finding.id)
+        .with_for_update()
+    )
+    findings = list(rows)
+    if len(findings) != len(set(ids)):
+        raise not_found("Finding")
+    return findings
+
+
+async def _check_assignee(db: DB, engagement_id: uuid.UUID, user_id: uuid.UUID | None) -> None:
+    if user_id is None:
+        return
+    user = await db.get(User, user_id)
+    if user is None or not user.is_active or not await may_see_engagement(db, user, engagement_id):
+        raise problem(422, "Invalid Assignee", "This person has no access to the engagement.")
+
+
+def _audit_state(values: dict) -> dict:
+    """Values that fit in the audit log. Evidence can be large, so only its change is noted."""
+    return {
+        key: "(changed)"
+        if key == "evidence"
+        else str(value)
+        if isinstance(value, uuid.UUID)
+        else value
+        for key, value in values.items()
+    }
+
+
+async def _audit(
+    db: DB, request: Request, user: User, action: str, engagement_id: uuid.UUID, **state
+) -> None:
+    await audit_svc.log(
+        db,
+        action=action,
+        actor_id=user.id,
+        actor_ip=audit_svc.get_client_ip(request),
+        user_agent=request.headers.get("user-agent"),
+        resource_type="engagement",
+        resource_id=str(engagement_id),
+        request_id=request.headers.get("x-request-id"),
+        **state,
+    )
 
 
 # ---------------------------------------------------------------------------

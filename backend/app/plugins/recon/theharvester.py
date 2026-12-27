@@ -20,6 +20,8 @@ class TheHarvesterPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        target_form="domain",
+        experimental=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

@@ -20,6 +20,8 @@ class DnsxPlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=180,
         safe_mode_allowed=True,
+        target_form="host",
+        multi_target=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -40,6 +42,9 @@ class DnsxPlugin(BasePlugin):
         if targets:
             cmd.extend(["-l", "/dev/stdin"])
         return cmd
+
+    def build_stdin(self, inputs: dict) -> str:
+        return "\n".join(inputs.get("targets", [])) + "\n"
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         import json
