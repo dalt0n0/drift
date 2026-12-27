@@ -8,14 +8,15 @@ This document covers the Drift application itself (not the target systems being 
 2. Nginx ↔ FastAPI (Docker internal network)
 3. FastAPI ↔ PostgreSQL (Docker internal network, password auth)
 4. FastAPI ↔ Redis (Docker internal network, password auth)
-5. Celery Workers ↔ Tool binaries (subprocess)
+5. Worker ↔ PostgreSQL (work queue) and Docker socket
+6. Tools container ↔ targets (hostile input: everything a target returns)
 
 ## Threats and Mitigations
 
 ### Authentication
 | Threat | Mitigation |
 |--------|-----------|
-| Brute force login | 5-failure lockout per username+IP/15min; rate limiting at nginx |
+| Brute force login | 5-failure lockout per username+IP/15min; rate limiting in the API |
 | Credential stuffing | Same lockout + Argon2id (slow hash, 64MB memory) |
 | Token theft (XSS) | httpOnly refresh cookie; short-lived (15min) access tokens |
 | Session fixation | New refresh token on every rotation; old token immediately revoked |
@@ -25,7 +26,7 @@ This document covers the Drift application itself (not the target systems being 
 | Threat | Mitigation |
 |--------|-----------|
 | Privilege escalation | Role hierarchy enforced in every endpoint; users cannot set their own role |
-| IDOR | All resource queries include ownership check |
+| IDOR | One module (`core/access.py`) decides for all routes; a test walks every route with every role |
 | Horizontal escalation | User can only access own profile unless role >= lead |
 
 ### Injection
@@ -33,14 +34,15 @@ This document covers the Drift application itself (not the target systems being 
 |--------|-----------|
 | SQL injection | SQLAlchemy ORM with parameterized queries; no raw SQL |
 | Audit log injection | Canonical JSON serialization; no interpolation in chain hash |
-| Command injection (Phase 3+) | All tool invocations use `subprocess` with list args (no shell=True) |
+| Command injection | List arguments only, allow-listed parameters, no value may start with `-` |
+| Hostile tool output or import files | Parsed with defusedxml; escaped in HTML, PDF and CSV; PDF rendering cannot fetch URLs |
 
 ### Audit Log
 | Threat | Mitigation |
 |--------|-----------|
 | Log tampering | Hash-chained entries; daily integrity verification |
-| Log deletion | Append-only table (no DELETE permission for app user in production); MinIO WORM mode |
-| Log flooding | Structured logging with sampling; rate limiting on endpoints |
+| Log deletion | Gaps are detected; a JSONL copy on disk. **Open:** the app's database user can delete rows, and nothing ships the copy elsewhere |
+| Log flooding | Rate limiting on endpoints |
 
 ### Secrets
 | Threat | Mitigation |
@@ -48,12 +50,14 @@ This document covers the Drift application itself (not the target systems being 
 | Secret leakage in logs | Sensitive keys redacted in audit log (`_SENSITIVE_KEYS` set) |
 | Secret leakage in errors | Generic error messages; DEBUG=false in production |
 | Env var exposure | Secrets via env vars; no secrets in code or Docker layers |
-| VAULT_MASTER_KEY compromise | AES-256-GCM with per-record nonces; key rotation path via re-encrypt endpoint (Phase 2) |
+| VAULT_MASTER_KEY compromise | AES-256-GCM with per-record nonces. **Open:** no key rotation |
 
 ### Infrastructure
 | Threat | Mitigation |
 |--------|-----------|
-| Container escape | Non-root user (uid 1000); `no-new-privileges`; minimal base image |
+| Container escape | Non-root user; `no-new-privileges` |
+| Docker socket (root on the host) | Only the worker has it, and it serves no requests. **Open:** a compromised worker owns the host |
+| Testing outside the scope | Checked at request time and before each tool, with resolved addresses. **Open:** a tool may follow redirects or resolve a name again |
 | Network lateral movement | DB/Redis on isolated internal Docker network; API on both |
-| Supply chain | Pinned dependency versions; Trivy + Grype in CI; Sigstore cosign (Phase 6) |
-| Dependency vulnerability | Dependabot; pip-audit; Bandit; Semgrep in CI |
+| Supply chain | Pinned dependencies and CI actions; Trivy and Grype in CI; images signed with cosign. **Open:** some downloads in the tools image are not verified |
+| Dependency vulnerability | Dependabot; pip-audit, npm audit and Bandit in CI |

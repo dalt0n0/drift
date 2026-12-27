@@ -1,13 +1,13 @@
 # SOC 2 Controls Mapping
 
-Drift implements controls aligned to the SOC 2 Trust Services Criteria (TSC).
+How Drift's features relate to the SOC 2 Trust Services Criteria (TSC). This is not an audit or a certification.
 
 ## CC6 - Logical and Physical Access Controls
 
 ### CC6.1 - Access Control Policies
 - **Implementation**: Role-based access control (RBAC) with 5 tiers (admin/lead/tester/viewer/client_readonly)
 - **Code**: `backend/app/core/permissions.py` - `Role` IntEnum, `require_role()`
-- **Enforcement**: Every FastAPI endpoint declares `require_min_role(Role.X)` dependency
+- **Enforcement**: Every endpoint calls `require_role()`, and `core/access.py` limits people to their engagements. `tests/test_access.py` checks every route
 
 ### CC6.2 - Authentication
 - **Implementation**: Argon2id password hashing (64MB RAM, 3 iterations, 4 lanes); JWT access tokens (15min); rotating refresh tokens (SHA-256 stored in httpOnly Secure SameSite=Strict cookie); TOTP MFA (RFC 6238)
@@ -16,7 +16,7 @@ Drift implements controls aligned to the SOC 2 Trust Services Criteria (TSC).
 
 ### CC6.3 - Access Restrictions
 - **Implementation**: API endpoints return HTTP 403 if caller's role < minimum required
-- **Code**: `backend/app/core/deps.py` - `require_min_role()` dependency factory
+- **Code**: `backend/app/core/permissions.py`, `backend/app/core/access.py`
 
 ## CC7 - System Operations
 
@@ -25,7 +25,7 @@ Drift implements controls aligned to the SOC 2 Trust Services Criteria (TSC).
 - **Code**: `backend/app/core/middleware.py` - `RequestIDMiddleware`; `backend/app/core/audit.py`
 
 ### CC7.3 - Change Tracking
-- **Implementation**: `before_state` / `after_state` JSONB fields in audit_log; every mutating API call records a diff
+- **Implementation**: `before_state` / `after_state` JSONB fields in audit_log; changes to engagements, findings, users and scope record what changed
 - **Code**: `backend/app/models/audit.py`, all router files
 
 ## CC8 - Change Management
@@ -37,7 +37,7 @@ Drift implements controls aligned to the SOC 2 Trust Services Criteria (TSC).
 ## CC9 - Risk Mitigation
 
 ### CC9.1 - Risk Mitigation
-- **Implementation**: Rate limiting (slowapi, 100r/min general, 10r/min auth); brute-force lockout; CORS; CSP; HSTS; non-root containers; dependency scanning (Bandit, Semgrep, Trivy in CI)
+- **Implementation**: Rate limiting (300 requests a minute per endpoint and address, 10 for login); brute-force lockout; CORS; CSP; HSTS; non-root containers; dependency scanning (Bandit, pip-audit, npm audit, Trivy in CI)
 - **Code**: `backend/app/core/middleware.py`, `backend/app/routers/auth.py`, `.github/workflows/ci.yml`
 
 ## CC1-CC5 - Organization and Risk Assessment

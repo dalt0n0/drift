@@ -136,7 +136,8 @@ async def test_chain_survives_concurrent_writes(client):
 
 
 async def test_chain_survives_deleting_a_user(client, admin_user, tester_user):
-    await client.post("/api/auth/login", json={"username": "tester_user", "password": "wrong"})
+    wrong = {"username": "tester_user", "password": "wrong"}  # pragma: allowlist secret
+    await client.post("/api/auth/login", json=wrong)
     tester = await get_token(client, "tester_user")
     assert tester
     headers = {"Authorization": f"Bearer {await get_token(client, 'admin_user')}"}

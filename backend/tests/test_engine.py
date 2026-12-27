@@ -244,7 +244,7 @@ async def test_engagement_limits_reach_the_tools(db, engagement, tools):
 
 async def test_password_is_encrypted_and_never_shown(client, db, engagement, tools):
     outputs, calls = tools
-    secret = "Hunter2-Hunter2"
+    secret = "Hunter2-Hunter2"  # pragma: allowlist secret
     outputs["nxc"] = f"SMB 203.0.113.5 445 DC01 [+] corp\\jane:{secret}\n"
     token = create_access_token({"sub": str(engagement.owner_id)})[0]
     client.headers["Authorization"] = f"Bearer {token}"

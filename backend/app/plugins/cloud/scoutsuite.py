@@ -9,7 +9,7 @@ from app.plugins.base import BasePlugin
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
-_REPORT_DIR = "/tmp/scoutsuite_report"
+_REPORT_DIR = "/tmp/scoutsuite_report"  # nosec B108: inside the tools container
 
 
 class ScoutSuitePlugin(BasePlugin):

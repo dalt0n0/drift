@@ -62,7 +62,7 @@ async def test_signed_report_never_changes(lead, db, engagement):
 
 @pytest.mark.usefixtures("registered_plugins", "commands")
 async def test_vault(lead, db, engagement, commands):
-    secret = "S3cret-Value-9"
+    secret = "S3cret-Value-9"  # pragma: allowlist secret
     url = f"/api/engagements/{engagement.id}/credentials"
     resp = await lead.post(url, json={"name": "AD user", "username": "jane", "secret": secret})
     assert resp.status_code == 201 and secret not in resp.text

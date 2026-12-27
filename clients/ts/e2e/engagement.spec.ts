@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
-const PASSWORD = 'Ui-Test-Password-1' // of the users in backend/tests/ui_server.py
+// The users of backend/tests/ui_server.py
+const PASSWORD = 'Ui-Test-Password-1' // pragma: allowlist secret
 const TITLE = 'External test'
 
 async function signIn(browser: Browser, username: string): Promise<Page> {

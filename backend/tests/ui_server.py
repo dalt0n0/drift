@@ -24,10 +24,10 @@ os.environ.update(
         "DATABASE_URL": _URL,
         "ENVIRONMENT": "development",
         "REDIS_URL": "memory://",
-        "SECRET_KEY": "ui-tests-only-secret-key-0123456789",
-        "JWT_SECRET": "ui-tests-only-jwt-secret-0123456789",
-        "VAULT_MASTER_KEY": "dWktdGVzdHMtb25seS11aS10ZXN0cy1vbmx5LTMyISE=",
-        "MINIO_ROOT_PASSWORD": "ui-tests-only",
+        "SECRET_KEY": "ui-tests-only-secret-key-0123456789",  # pragma: allowlist secret
+        "JWT_SECRET": "ui-tests-only-jwt-secret-0123456789",  # pragma: allowlist secret
+        "VAULT_MASTER_KEY": "dWktdGVzdHMtb25seS11aS10ZXN0cy1vbmx5LTMyISE=",  # pragma: allowlist secret
+        "MINIO_ROOT_PASSWORD": "ui-tests-only",  # pragma: allowlist secret
         "AUDIT_LOG_PATH": str(Path(tempfile.mkdtemp(prefix="drift-ui-")) / "audit.jsonl"),
         "ENRICH_CVES": "false",
     }
@@ -45,7 +45,7 @@ from app.plugins import scope_guard
 from app.plugins.tool_runner import ToolResult, ToolRunner
 from app.services import storage
 
-PASSWORD = "Ui-Test-Password-1"
+PASSWORD = "Ui-Test-Password-1"  # pragma: allowlist secret
 USERS = {"ada": "admin", "lee": "lead", "tess": "tester", "carl": "client_readonly"}
 
 _OUTPUT = {

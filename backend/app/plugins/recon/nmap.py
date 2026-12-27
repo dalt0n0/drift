@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405: only for types; parsed with defusedxml
+
+from defusedxml import DefusedXmlException
+from defusedxml.ElementTree import fromstring
 
 from app.plugins.base import BasePlugin
 from app.plugins.manifest import PluginManifest
@@ -58,8 +61,8 @@ class NmapPlugin(BasePlugin):
         hosts = []
 
         try:
-            root = ET.fromstring(result.stdout)
-        except ET.ParseError:
+            root = fromstring(result.stdout)
+        except (ET.ParseError, DefusedXmlException):
             return {"hosts": [], "total_hosts": 0, "total_ports": 0, "raw": result.stdout[:5000]}
 
         total_ports = 0

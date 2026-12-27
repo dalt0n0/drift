@@ -119,7 +119,7 @@ BODIES = {
     ("POST", "/api/users/"): {
         "username": "x1",
         "email": "x1@example.com",
-        "password": "Fine-Password-1",
+        "password": "Fine-Password-1",  # pragma: allowlist secret
     },
     ("POST", "/api/engagements"): {"title": "t"},
     ("POST", f"{E}/members"): {"user_id": str(uuid.uuid4())},

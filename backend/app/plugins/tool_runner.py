@@ -121,7 +121,7 @@ class ToolRunner:
         tool_name = cmd[0]
         kill_command: list[str] | None = None
         if self.tools_container:
-            pid_file = f"/tmp/drift-{uuid.uuid4().hex}.pid"
+            pid_file = f"/tmp/drift-{uuid.uuid4().hex}.pid"  # nosec B108: in the container
             kill_command = container_kill_command(self.tools_container, pid_file)
             cmd = container_command(self.tools_container, cmd, pid_file, self.timeout + 10)
 
