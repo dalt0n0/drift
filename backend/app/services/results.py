@@ -52,9 +52,8 @@ class FindingData:
     evidence: dict = field(default_factory=dict)
 
     def fingerprint(self) -> str:
-        identity = "\n".join(
-            part.strip().lower() for part in (self.key or self.title, normal_target(self.target))
-        )
+        # Paths, queries and parameter names can differ by case alone
+        identity = f"{(self.key or self.title).strip()}\n{normal_target(self.target)}"
         return hashlib.sha256(identity.encode()).hexdigest()
 
 
@@ -73,7 +72,8 @@ def normal_target(target: str) -> str:
     """One spelling per place, so that repeated scans agree with each other."""
     target = target.strip()
     if "://" not in target:
-        return target.lower().rstrip("/")
+        host, slash, path = target.partition("/")
+        return f"{host.lower()}{slash}{path}".rstrip("/")
     parts = urlsplit(target)
     port = {("https", ":443"): "", ("http", ":80"): ""}
     host = parts.netloc.lower()

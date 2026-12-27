@@ -172,8 +172,19 @@ async def _load(
     return await db.scalar(query.with_for_update() if lock else query)
 
 
+async def _last_signed(db: DB, engagement_id: uuid.UUID) -> Report | None:
+    """The version whose text a new draft starts from."""
+    return await db.scalar(
+        select(Report)
+        .where(Report.engagement_id == engagement_id, Report.version.is_not(None))
+        .order_by(Report.version.desc())
+        .limit(1)
+    )
+
+
 async def _draft_response(db: DB, engagement_id: uuid.UUID) -> ReportDraftResponse:
     draft = await _load(db, engagement_id, None)
+    source = draft or await _last_signed(db, engagement_id)
     signed = await db.scalars(
         select(Report)
         .where(Report.engagement_id == engagement_id, Report.version.is_not(None))
@@ -181,8 +192,6 @@ async def _draft_response(db: DB, engagement_id: uuid.UUID) -> ReportDraftRespon
         .order_by(Report.version.desc())
     )
     versions = list(signed)
-    # A new draft starts from the last version's text
-    source = draft or (versions[0] if versions else None)
     counts = await db.execute(
         select(Finding.status, func.count())
         .where(Finding.engagement_id == engagement_id)
@@ -236,6 +245,7 @@ async def generate_report(
     else:
         findings = await _get_findings(db, engagement_id)
         scope_items = reporting._scope_to_list(await _get_scope(db, engagement_id))
+        report = report or await _last_signed(db, engagement_id)
     text = dict(report.content) if report else {"methodology": _METHODOLOGY}
     if body.version:
         text["signed"] = {

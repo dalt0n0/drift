@@ -15,6 +15,7 @@ from app.core.websocket import _follow
 from app.models import Asset, EngagementRun, Finding, RunEvent, ScopeItem
 from app.plugins.tool_runner import ToolResult
 from app.services import run_executor
+from app.services.results import FindingData
 from app.services.run_executor import claim_next, run_next
 
 pytestmark = pytest.mark.usefixtures("registered_plugins")
@@ -134,6 +135,56 @@ async def test_tools_that_take_one_target_run_once_per_target(db, engagement, to
     assert [cmd[2] for cmd, _ in calls[1:]] == ["https://a.example.com", "https://b.example.com"]
     targets = set(await db.scalars(select(Finding.affected_target)))
     assert targets == {"https://a.example.com/x", "https://b.example.com/x"}
+
+
+@pytest.mark.parametrize("change", ["exclude", "pause", "authorization"])
+async def test_changes_apply_before_the_next_target(db, engagement, tools, monkeypatch, change):
+    outputs, calls = tools
+    db.add(ScopeItem(engagement_id=engagement.id, type="wildcard", value="*.example.com"))
+    outputs["httpx"] = "\n".join(
+        json.dumps({"url": f"https://{h}.example.com"}) for h in ("a", "b", "c")
+    )
+    prepared = run_executor.results.save_findings
+
+    async def change_after_first_target(session, engagement_id, run_id, step, found):
+        if step == "nikto" and len(calls) == 2:
+            if change == "exclude":
+                db.add(
+                    ScopeItem(
+                        engagement_id=engagement.id,
+                        type="domain",
+                        value="b.example.com",
+                        is_excluded=True,
+                    )
+                )
+            elif change == "pause":
+                engagement.status = "paused"
+            else:
+                engagement.authorization_confirmed = False
+            await db.commit()
+        return await prepared(session, engagement_id, run_id, step, found)
+
+    monkeypatch.setattr(run_executor.results, "save_findings", change_after_first_target)
+    run = await _queue(db, engagement, ["httpx", "nikto"])
+    await run_next()
+    scanned = [cmd[2] for cmd, _ in calls[1:]]
+    rest = ["https://c.example.com"] if change == "exclude" else []
+    assert scanned == ["https://a.example.com", *rest]
+    await db.refresh(run)
+    assert run.status == "failed"
+    if change != "exclude":
+        assert "Stopped after 1 of 3 targets" in run.error_message
+
+
+def test_only_the_same_place_is_the_same_finding():
+    def same(a, b):
+        return FindingData("T", a).fingerprint() == FindingData("T", b).fingerprint()
+
+    assert same("https://Example.com:443/a/", "HTTPS://example.com/a")
+    assert same("Example.com:443", "example.com:443")
+    assert not same("https://example.com/Admin", "https://example.com/admin")
+    assert not same("https://example.com/?user=Alice", "https://example.com/?user=alice")
+    assert not same("example.com/Admin", "example.com/admin")
 
 
 async def test_failed_step_is_reported_and_resume_repeats_only_that(client, db, engagement, tools):

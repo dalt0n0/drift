@@ -287,28 +287,11 @@ async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, lo
         return {"status": "error", "error": "This tool is not installed on the server."}
     manifest = plugin_cls.manifest
 
-    # Read the engagement and scope again for every tool: either may have changed
-    # since the run was requested.
-    async with database.AsyncSessionLocal() as db:
-        engagement = await db.get(Engagement, run.engagement_id)
-        scope = await ScopePolicy.load(db, engagement)
-        targets = await _targets(db, run, manifest, params.get("target", ""), scope, chain, log)
-    blocked = (
-        engagement_block_reason(engagement)
-        or plugin_block_reason(engagement, step, manifest.is_intrusive)
-        or _limit_problem(engagement, step, manifest.is_intrusive)
-    )
+    engagement, scope, blocked = await _current_rules(run, manifest)
     if blocked:
         return {"status": "skipped", "error": blocked}
-
-    inputs = {**params_for(step, params), "engagement_id": str(run.engagement_id)}
-    if engagement.max_requests_per_second:
-        for name in ("rate", "rate_limit"):
-            if name in PLUGIN_PARAMS.get(step, {}):
-                limit = engagement.max_requests_per_second
-                inputs[name] = min(int(inputs.get(name, limit)), limit)
-    if engagement.max_tool_minutes:
-        inputs["max_seconds"] = engagement.max_tool_minutes * 60
+    async with database.AsyncSessionLocal() as db:
+        targets = await _targets(db, run, manifest, params.get("target", ""), scope, chain, log)
 
     async def publish(event: dict) -> None:
         if event.get("type") == "output" and event.get("line"):
@@ -317,10 +300,17 @@ async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, lo
     outcomes: list[dict] = []
     batches = [targets] if manifest.multi_target or not targets else [[t] for t in targets]
     for number, batch in enumerate(batches):
+        if number:
+            # The tool may have worked on the previous target for a long time
+            engagement, scope, blocked = await _current_rules(run, manifest)
+            if blocked:
+                reason = f"Stopped after {number} of {len(batches)} targets. {blocked}"
+                outcomes.append({"status": "skipped", "error": reason})
+                break
         shown = ", ".join(batch[:3]) + (f" and {len(batch) - 3} more" if len(batch) > 3 else "")
         log.add("status", f"Starting. Target: {shown or 'none'}", step)
         outcome = await plugin_cls().run(
-            inputs={**inputs, "targets": batch, "part": number},
+            inputs={**_inputs(run, step, params, engagement), "targets": batch, "part": number},
             run_id=run.id,
             publish=publish,
             scope=scope,
@@ -338,6 +328,38 @@ async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, lo
         outcomes.append(outcome)
 
     return _merge(outcomes)
+
+
+async def _current_rules(
+    run: EngagementRun, manifest
+) -> tuple[Engagement, ScopePolicy, str | None]:
+    """The engagement and scope as they are now, and why the tool may not start, if so.
+
+    Either may have changed since the run was requested, so this is read before every
+    start of a tool.
+    """
+    async with database.AsyncSessionLocal() as db:
+        engagement = await db.get(Engagement, run.engagement_id)
+        scope = await ScopePolicy.load(db, engagement)
+    blocked = (
+        engagement_block_reason(engagement)
+        or plugin_block_reason(engagement, manifest.name, manifest.is_intrusive)
+        or _limit_problem(engagement, manifest.name, manifest.is_intrusive)
+    )
+    return engagement, scope, blocked
+
+
+def _inputs(run: EngagementRun, step: str, params: dict, engagement: Engagement) -> dict:
+    """The tool's settings, kept within the engagement's limits."""
+    inputs = {**params_for(step, params), "engagement_id": str(run.engagement_id)}
+    if engagement.max_requests_per_second:
+        for name in ("rate", "rate_limit"):
+            if name in PLUGIN_PARAMS.get(step, {}):
+                limit = engagement.max_requests_per_second
+                inputs[name] = min(int(inputs.get(name, limit)), limit)
+    if engagement.max_tool_minutes:
+        inputs["max_seconds"] = engagement.max_tool_minutes * 60
+    return inputs
 
 
 def _limit_problem(engagement: Engagement, step: str, intrusive: bool) -> str | None:

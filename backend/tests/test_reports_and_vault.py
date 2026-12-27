@@ -41,6 +41,8 @@ async def test_signed_report_never_changes(lead, db, engagement):
     await db.commit()
     draft = (await lead.get(url)).json()
     assert draft["updated_at"] is None and draft["content"]["summary"].startswith("First")
+    shown = await lead.post(f"{url}/reports", json={"format": "html", "preview": True})
+    assert "First &lt;b&gt;text" in shown.text and "DRAFT" in shown.text
     await lead.put(url, json={"summary": "Second text."})
     assert (await lead.post(f"{url}/sign")).json()["version"] == 2
 
