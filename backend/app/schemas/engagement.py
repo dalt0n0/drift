@@ -88,8 +88,16 @@ class EngagementResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class EngagementSummaryResponse(EngagementResponse):
+    """An engagement with what needs attention in it."""
+
+    open_findings: dict[str, int] = {}  # by severity
+    to_review: int = 0  # findings that tools suggested
+    active_runs: int = 0
+
+
 class EngagementListResponse(BaseModel):
-    items: list[EngagementResponse]
+    items: list[EngagementSummaryResponse]
     total: int
     page: int
     page_size: int
@@ -164,6 +172,8 @@ class RunCreateRequest(BaseModel):
     plugin_names: list[str] | None = None
     safe_mode: bool = False
     params: dict | None = None  # target, plus the parameters each tool accepts
+    # Take the username and password from the vault
+    credential_id: uuid.UUID | None = None
     chain: bool = True  # also test what earlier tools discover, within scope
 
 

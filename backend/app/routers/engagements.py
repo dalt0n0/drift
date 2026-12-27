@@ -28,19 +28,22 @@ from app.core.access import (
 from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.engagement import Engagement, EngagementStatus
+from app.models.finding import Finding
 from app.models.member import EngagementMember
+from app.models.run import EngagementRun, RunStatus
 from app.models.scope import ScopeValidator
 from app.models.user import User
 from app.schemas.engagement import (
     EngagementCreateRequest,
     EngagementListResponse,
     EngagementResponse,
+    EngagementSummaryResponse,
     EngagementUpdateRequest,
     MemberAddRequest,
     MemberResponse,
 )
-from app.services import storage
-from app.services.run_policy import passed
+from app.services import storage, vault
+from app.services.run_policy import is_closed, passed
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/engagements", tags=["engagements"])
@@ -127,13 +130,42 @@ async def list_engagements(
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
+    items = {e.id: EngagementSummaryResponse.model_validate(e) for e in result.scalars()}
+    await _add_counts(db, items)
     return EngagementListResponse(
-        items=[EngagementResponse.model_validate(e) for e in result.scalars()],
+        items=list(items.values()),
         total=total,
         page=page,
         page_size=page_size,
         pages=math.ceil(total / page_size) or 1,
     )
+
+
+async def _add_counts(db, items: dict[uuid.UUID, EngagementSummaryResponse]) -> None:
+    findings = await db.execute(
+        select(Finding.engagement_id, Finding.status, Finding.severity, func.count())
+        .where(
+            Finding.engagement_id.in_(items),
+            Finding.status.in_(("suggested", "open", "confirmed")),
+        )
+        .group_by(Finding.engagement_id, Finding.status, Finding.severity)
+    )
+    for engagement_id, state, severity, count in findings:
+        item = items[engagement_id]
+        if state == "suggested":
+            item.to_review += count
+        else:
+            item.open_findings[severity] = item.open_findings.get(severity, 0) + count
+    runs = await db.execute(
+        select(EngagementRun.engagement_id, func.count())
+        .where(
+            EngagementRun.engagement_id.in_(items),
+            EngagementRun.status.in_((RunStatus.pending.value, RunStatus.running.value)),
+        )
+        .group_by(EngagementRun.engagement_id)
+    )
+    for engagement_id, count in runs:
+        items[engagement_id].active_runs = count
 
 
 @router.get("/{engagement_id}", response_model=EngagementResponse)
@@ -202,6 +234,10 @@ async def update_engagement(
     for field, value in changes.items():
         setattr(engagement, field, value)
     engagement.updated_at = datetime.now(UTC)
+    after_state = snapshot()
+    if is_closed(engagement):
+        # Nothing may keep a client's passwords after the work is done
+        after_state["credentials_deleted"] = await vault.purge(db, engagement_id)
 
     await _audit(
         db,
@@ -210,7 +246,7 @@ async def update_engagement(
         "engagement.update",
         engagement.id,
         before_state=before_state,
-        after_state=snapshot(),
+        after_state=after_state,
     )
     return engagement
 

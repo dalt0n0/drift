@@ -151,21 +151,3 @@ class CVSSCalculateResponse(BaseModel):
     iss: float
     impact: float
     exploitability: float
-
-
-# ---------------------------------------------------------------------------
-# Reports
-# ---------------------------------------------------------------------------
-
-
-class ReportRequest(BaseModel):
-    format: str = Field(
-        default="pdf",
-        pattern="^(pdf|html|json|csv|sarif)$",
-        description="Output format",
-    )
-    report_type: str = Field(
-        default="technical",
-        pattern="^(executive|technical|client)$",
-        description="Report type",
-    )

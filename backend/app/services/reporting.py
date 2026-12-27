@@ -236,9 +236,10 @@ def generate_executive_report(
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
+    text: dict | None = None,
 ) -> tuple[bytes, str]:
     """Generate an executive summary report (PDF or HTML)."""
-    html = render_html("executive.html.jinja2", engagement, findings, scope_items)
+    html = render_html("executive.html.jinja2", engagement, findings, scope_items, text)
     if as_pdf:
         return render_pdf(html)
     return html.encode("utf-8"), "text/html; charset=utf-8"
@@ -249,9 +250,10 @@ def generate_technical_report(
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
+    text: dict | None = None,
 ) -> tuple[bytes, str]:
     """Generate a full technical report (PDF or HTML)."""
-    html = render_html("technical.html.jinja2", engagement, findings, scope_items)
+    html = render_html("technical.html.jinja2", engagement, findings, scope_items, text)
     if as_pdf:
         return render_pdf(html)
     return html.encode("utf-8"), "text/html; charset=utf-8"
@@ -284,7 +286,7 @@ def generate_json_report(
     ), "application/json; charset=utf-8"
 
 
-def _plain_cell(value: Any) -> Any:
+def plain_cell(value: Any) -> Any:
     """Keep a spreadsheet from running text from a scan as a formula."""
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
         return "'" + value
@@ -325,7 +327,7 @@ def generate_csv_report(
         row["cve_ids"] = "|".join(f.get("cve_ids", []))
         row["attack_technique_ids"] = "|".join(f.get("attack_technique_ids", []))
         row["cisa_kev"] = "Yes" if f.get("cisa_kev") else "No"
-        writer.writerow({key: _plain_cell(value) for key, value in row.items()})
+        writer.writerow({key: plain_cell(value) for key, value in row.items()})
 
     return output.getvalue().encode("utf-8"), "text/csv; charset=utf-8"
 
@@ -441,6 +443,7 @@ def generate_client_report(
     findings: list[Any],
     scope_items: list[Any] | None = None,
     as_pdf: bool = True,
+    text: dict | None = None,
 ) -> tuple[bytes, str]:
     """Generate a client-facing executive report without internal details."""
     html = render_html(
@@ -448,7 +451,7 @@ def generate_client_report(
         engagement,
         redact_for_client(findings),
         [{**item, "notes": ""} for item in _scope_to_list(scope_items or [])],
-        extra_ctx={"is_client_report": True},
+        extra_ctx={"is_client_report": True, **(text or {})},
     )
     if as_pdf:
         return render_pdf(html)

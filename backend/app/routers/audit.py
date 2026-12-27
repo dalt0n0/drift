@@ -16,9 +16,12 @@ from app.core.audit import verify_chain
 from app.core.deps import DB, CurrentUser
 from app.core.permissions import Role, require_role
 from app.models.audit import AuditEntry
+from app.models.user import User
 from app.schemas.audit import AuditEntryResponse, AuditListResponse, IntegrityCheckResponse
+from app.services.reporting import plain_cell
 
 log = structlog.get_logger(__name__)
+_MAX_EXPORT = 100_000
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 
@@ -68,11 +71,21 @@ async def list_audit_entries(
     total_result = await db.execute(count_query)
     total = total_result.scalar_one()
 
-    offset = (page - 1) * page_size
-    result = await db.execute(
-        base_query.order_by(AuditEntry.timestamp.desc()).offset(offset).limit(page_size)
+    # Ordered by seq: entries written in the same instant keep their order
+    query = (
+        base_query.add_columns(User.username)
+        .outerjoin(User, User.id == AuditEntry.actor_id)
+        .order_by(AuditEntry.seq.desc())
     )
-    entries = result.scalars().all()
+    if export_format:
+        query = query.limit(_MAX_EXPORT)  # all pages
+    else:
+        query = query.offset((page - 1) * page_size).limit(page_size)
+    entries = []
+    for entry, username in await db.execute(query):
+        item = AuditEntryResponse.model_validate(entry)
+        item.actor_name = username
+        entries.append(item)
 
     # CSV export
     if export_format == "csv":
@@ -81,6 +94,7 @@ async def list_audit_entries(
             "id",
             "timestamp",
             "actor_id",
+            "actor_name",
             "actor_ip",
             "user_agent",
             "action",
@@ -99,13 +113,14 @@ async def list_audit_entries(
                     "id": str(entry.id),
                     "timestamp": entry.timestamp.isoformat(),
                     "actor_id": str(entry.actor_id) if entry.actor_id else "",
+                    "actor_name": plain_cell(entry.actor_name or ""),
                     "actor_ip": entry.actor_ip or "",
-                    "user_agent": entry.user_agent or "",
+                    "user_agent": plain_cell(entry.user_agent or ""),
                     "action": entry.action,
                     "resource_type": entry.resource_type or "",
-                    "resource_id": entry.resource_id or "",
+                    "resource_id": plain_cell(entry.resource_id or ""),
                     "outcome": entry.outcome,
-                    "request_id": entry.request_id or "",
+                    "request_id": plain_cell(entry.request_id or ""),
                     "session_id": entry.session_id or "",
                     "chain_hash": entry.chain_hash,
                 }
@@ -118,7 +133,7 @@ async def list_audit_entries(
         )
 
     return AuditListResponse(
-        items=[AuditEntryResponse.model_validate(e) for e in entries],
+        items=entries,
         total=total,
         page=page,
         page_size=page_size,

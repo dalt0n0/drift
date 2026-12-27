@@ -27,11 +27,23 @@ from app.schemas.engagement import (
     RunListResponse,
     RunResponse,
 )
-from app.services import storage
+from app.services import storage, vault
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["runs"])
+
+
+async def _params(db, engagement_id: uuid.UUID, body: RunCreateRequest) -> dict | None:
+    """The requested parameters, with the stored credential filled in."""
+    if body.credential_id is None:
+        return body.params
+    credential = await vault.load(db, engagement_id, body.credential_id)
+    return {
+        **(body.params or {}),
+        "username": credential.username,
+        "password": vault.reveal(credential),
+    }
 
 
 @router.post(
@@ -58,7 +70,7 @@ async def create_run(
             triggered_by=current_user.id,
             plugin_names=body.plugin_names,
             safe_mode=body.safe_mode,
-            params=body.params,
+            params=await _params(db, engagement_id, body),
             chain=body.chain,
         )
     except PluginNotFoundError as e:
@@ -93,6 +105,7 @@ async def create_run(
             "engagement_id": str(engagement_id),
             "safe_mode": body.safe_mode,
             "plugins": body.plugin_names,
+            "credential_id": str(body.credential_id) if body.credential_id else None,
         },
         request_id=request.headers.get("x-request-id"),
     )
@@ -155,7 +168,7 @@ async def dry_run(
             engagement_id=engagement_id,
             plugin_names=body.plugin_names,
             safe_mode=body.safe_mode,
-            params=body.params,
+            params=await _params(db, engagement_id, body),
         )
     except PluginNotFoundError as e:
         raise problem(422, "Unknown Tool", str(e))

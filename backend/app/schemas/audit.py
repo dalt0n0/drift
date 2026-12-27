@@ -21,6 +21,7 @@ class AuditEntryResponse(BaseModel):
     session_id: str | None
     outcome: str
     chain_hash: str
+    actor_name: str | None = None
 
     model_config = {"from_attributes": True}
 

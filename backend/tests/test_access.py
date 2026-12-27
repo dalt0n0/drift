@@ -9,10 +9,11 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import secretbox
 from app.core.permissions import LABEL_TO_ROLE, Role
 from app.core.security import create_access_token
 from app.main import app
-from app.models import Engagement, EngagementMember, EngagementRun, Finding, ScopeItem
+from app.models import Credential, Engagement, EngagementMember, EngagementRun, Finding, ScopeItem
 
 from .conftest import _create_user
 
@@ -37,6 +38,8 @@ ACCESS = {
     ("GET", "/api/auth/api-keys"): SIGNED_IN,
     ("DELETE", "/api/auth/api-keys/{key_id}"): SIGNED_IN,
     ("GET", "/api/auth/me"): SIGNED_IN,
+    ("GET", "/api/auth/sessions"): SIGNED_IN,
+    ("DELETE", "/api/auth/sessions/{session_id}"): SIGNED_IN,
     ("GET", "/api/users/me"): SIGNED_IN,
     # Own profile is allowed for every role; see test_rbac.py
     ("GET", "/api/users/{user_id}"): L,
@@ -92,6 +95,14 @@ ACCESS = {
     ("POST", "/api/findings/calculate-cvss"): V,
     # The body below asks for a technical report. Clients may fetch the client one.
     ("POST", "/api/reports/engagements/{engagement_id}/reports"): T,
+    ("GET", "/api/reports/released"): C,
+    ("GET", "/api/reports/engagements/{engagement_id}"): V,
+    ("PUT", "/api/reports/engagements/{engagement_id}"): T,
+    ("POST", "/api/reports/engagements/{engagement_id}/sign"): L,
+    ("GET", f"{E}/credentials"): T,
+    ("POST", f"{E}/credentials"): T,
+    ("POST", f"{E}/credentials/{{credential_id}}/reveal"): T,
+    ("DELETE", f"{E}/credentials/{{credential_id}}"): T,
     ("GET", "/api/modules"): T,
     ("POST", "/api/organizations"): T,
     ("GET", "/api/organizations"): V,
@@ -116,6 +127,7 @@ BODIES = {
     ("POST", f"{E}/scope/batch"): {"items": []},
     ("POST", f"{E}/findings"): {"title": "t"},
     ("POST", f"{E}/runs"): {"plugin_names": ["subfinder"], "params": {"target": "example.com"}},
+    ("POST", f"{E}/credentials"): {"name": "n", "secret": "s"},
     ("POST", f"{F}/merge"): {"duplicate_ids": [str(uuid.uuid4())]},
     ("POST", "/api/findings/enrich-cves"): {"cve_ids": ["CVE-2021-44228"]},
     ("POST", "/api/findings/calculate-cvss"): {
@@ -151,6 +163,8 @@ async def _send(client: AsyncClient, route, user=None, ids=None):
         "org_id",
         "entry_id",
         "key_id",
+        "session_id",
+        "credential_id",
     ):
         path = path.replace(f"{{{name}}}", str((ids or {}).get(name, uuid.uuid4())))
     path = path.replace("{name}", "nmap.stdout.txt")
@@ -165,7 +179,7 @@ async def _send(client: AsyncClient, route, user=None, ids=None):
     elif path.endswith("/findings/bulk"):
         finding_id = str((ids or {}).get("finding_id", uuid.uuid4()))
         kwargs = {"json": {"ids": [finding_id], "status": "open"}}
-    elif method in ("POST", "PATCH"):
+    elif method in ("POST", "PATCH", "PUT"):
         kwargs = {"json": BODIES.get(route, {})}
     if user:
         kwargs["headers"] = _auth(user)
@@ -193,7 +207,10 @@ async def _world(db: AsyncSession, member=None) -> dict:
     run = EngagementRun(engagement_id=engagement.id, status="failed", pipeline_config={})
     finding = Finding(engagement_id=engagement.id, title="Hidden", severity="high")
     scope = ScopeItem(engagement_id=engagement.id, type="domain", value="example.com")
-    db.add_all([run, finding, scope])
+    credential = Credential(
+        engagement_id=engagement.id, name="vpn", username="u", secret=secretbox.encrypt("s")
+    )
+    db.add_all([run, finding, scope, credential])
     if member:
         db.add(EngagementMember(engagement_id=engagement.id, user_id=member.id))
     await db.commit()
@@ -202,6 +219,7 @@ async def _world(db: AsyncSession, member=None) -> dict:
         "run_id": run.id,
         "finding_id": finding.id,
         "scope_item_id": scope.id,
+        "credential_id": credential.id,
     }
 
 
@@ -281,18 +299,28 @@ async def test_client_can_only_fetch_the_client_report_of_their_engagement(
     ids = await _world(db, member)
     url = f"/api/reports/engagements/{ids['engagement_id']}/reports"
 
-    async def fetch(user, kind):
+    async def fetch(user, kind, version=None):
         return (
             await client.post(
                 url,
-                json={"report_type": kind, "format": "html"},
+                json={"report_type": kind, "format": "html", "version": version},
                 headers=_auth(user),
             )
         ).status_code
 
-    assert await fetch(member, "client") == 200
+    # Clients get what a lead signed, not work in progress
+    assert await fetch(member, "client") == 403
+    lead = await _create_user(db, "the_lead", "lead")
+    base = f"/api/reports/engagements/{ids['engagement_id']}"
+    await client.put(base, json={"summary": "All good."}, headers=_auth(lead))
+    assert (await client.post(f"{base}/sign", headers=_auth(lead))).status_code == 201
+    released = (await client.get("/api/reports/released", headers=_auth(member))).json()
+    assert [(r["title"], r["version"]) for r in released] == [("Secret", 1)]
+    assert (await client.get("/api/reports/released", headers=_auth(other))).json() == []
+    assert await fetch(member, "client", 1) == 200
+    assert await fetch(member, "technical", 1) == 403
+    assert await fetch(other, "client", 1) == 404
     assert await fetch(member, "technical") == 403
-    assert await fetch(other, "client") == 404
 
 
 async def test_owner_manages_members(client, db):

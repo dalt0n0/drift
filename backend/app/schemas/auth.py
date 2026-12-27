@@ -50,6 +50,16 @@ class CreateAPIKeyRequest(BaseModel):
     expires_days: int | None = Field(default=None, ge=1, le=3650)
 
 
+class SessionResponse(BaseModel):
+    """A device where the user is signed in."""
+
+    id: uuid.UUID
+    device_info: str | None
+    ip_address: str | None
+    last_used_at: datetime
+    current: bool
+
+
 class APIKeyResponse(BaseModel):
     id: uuid.UUID
     prefix: str

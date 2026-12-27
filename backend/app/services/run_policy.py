@@ -13,6 +13,10 @@ from app.models.engagement import Engagement, EngagementStatus
 _RUNNABLE_STATUSES = {EngagementStatus.active.value, EngagementStatus.draft.value}
 
 
+def is_closed(engagement: Engagement) -> bool:
+    return engagement.status in (EngagementStatus.completed.value, EngagementStatus.archived.value)
+
+
 def passed(end: datetime | None, now: datetime) -> bool:
     if end is None:
         return False

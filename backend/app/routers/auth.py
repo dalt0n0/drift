@@ -37,6 +37,7 @@ from app.schemas.auth import (
     MFAConfirmRequest,
     MFASetupResponse,
     RegisterRequest,
+    SessionResponse,
     TokenResponse,
 )
 from app.schemas.user import UserResponse
@@ -229,10 +230,12 @@ async def refresh_token(
 
     token_hash = hash_token(drift_refresh)
     result = await db.execute(
-        select(RefreshToken).where(
+        select(RefreshToken)
+        .where(
             RefreshToken.token_hash == token_hash,
             RefreshToken.is_revoked.is_(False),
         )
+        .with_for_update()
     )
     rt = result.scalar_one_or_none()
     if rt is None or rt.expires_at < datetime.now(UTC):
@@ -342,6 +345,9 @@ async def logout_all(request: Request, response: Response, db: DB, current_user:
 async def mfa_setup(current_user: CurrentUser, db: DB):
     from app.core.crypto import encrypt
 
+    if current_user.mfa_enabled:
+        # Otherwise a stolen session could replace the second factor
+        raise _problem(409, "MFA Already On", "Turn it off with a current code first.")
     secret = generate_totp_secret()
     totp_uri = get_totp_uri(secret, current_user.username)
     current_user.mfa_secret = encrypt(secret)
@@ -498,6 +504,54 @@ async def revoke_api_key(key_id: uuid.UUID, request: Request, current_user: Curr
         actor_ip=audit_svc.get_client_ip(request),
         resource_type="api_key",
         resource_id=str(key.id),
+        request_id=request.headers.get("x-request-id"),
+    )
+
+
+@router.get("/sessions", response_model=list[SessionResponse])
+async def list_sessions(
+    current_user: CurrentUser,
+    db: DB,
+    drift_refresh: str | None = Cookie(default=None, alias=_REFRESH_COOKIE),
+):
+    """Devices where the user is signed in."""
+    current = hash_token(drift_refresh) if drift_refresh else None
+    rows = await db.scalars(
+        select(RefreshToken)
+        .where(
+            RefreshToken.user_id == current_user.id,
+            RefreshToken.is_revoked.is_(False),
+            RefreshToken.expires_at > datetime.now(UTC),
+        )
+        .order_by(RefreshToken.created_at.desc())
+    )
+    return [
+        SessionResponse(
+            id=row.id,
+            device_info=row.device_info,
+            ip_address=row.ip_address,
+            last_used_at=row.created_at,  # the token is replaced each time it is used
+            current=row.token_hash == current,
+        )
+        for row in rows
+    ]
+
+
+@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def end_session(session_id: uuid.UUID, request: Request, current_user: CurrentUser, db: DB):
+    """Sign out another device. It keeps access for at most 15 minutes."""
+    session = await db.get(RefreshToken, session_id)
+    if session is None or session.user_id != current_user.id or session.is_revoked:
+        raise _problem(404, "Not Found", "Session not found")
+    session.is_revoked = True
+    session.revoked_at = datetime.now(UTC)
+    await audit_svc.log(
+        db,
+        action="auth.session.ended",
+        actor_id=current_user.id,
+        actor_ip=audit_svc.get_client_ip(request),
+        resource_type="session",
+        resource_id=str(session.id),
         request_id=request.headers.get("x-request-id"),
     )
 
