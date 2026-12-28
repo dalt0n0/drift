@@ -145,6 +145,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: docker build backend
       - run: docker build clients/ts
+      - run: docker build -f deploy/Dockerfile.minio deploy
 
   publish:
     name: Publish and sign the API image
