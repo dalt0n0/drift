@@ -168,7 +168,7 @@ def assets_from(plugin: str, parsed: dict) -> list[AssetData]:
             found.append(_host(item.get("host"), addresses=addresses, **records))
     if plugin == "httpx":
         for item in _dicts(parsed.get("results")):
-            fields = ("status_code", "title", "tech", "webserver", "content_length")
+            fields = ("status_code", "title", "tech", "webserver", "content_length", "location")
             site = _url(AssetKind.web, item.get("url"), **{k: item.get(k) for k in fields})
             found.extend([site, _host(site.host) if site else None])
 
@@ -243,6 +243,8 @@ def _nikto(item: dict, target: str) -> FindingData:
         title=message.split(". ")[0],
         target=_join(target, item.get("path") or ""),
         description=message,
+        # The contents of a header can differ on every visit
+        key=f"nikto:{message.split(', with contents:')[0].split('. ')[0]}",
         category="web",
     )
 

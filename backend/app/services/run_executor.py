@@ -13,6 +13,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urljoin, urlsplit
 
 import structlog
 from sqlalchemy import func, or_, select, text, update
@@ -416,32 +417,40 @@ async def _targets(
         except ScopeViolationError:
             pass  # the scope guard refuses it, with the reason
     if not chain or form == "domain":
+        if form == "url" and base and "://" not in base:
+            base = _as_url(base, scope, log, manifest.name)
         return [base] if base else []
 
-    async def discovered(kind: AssetKind) -> list[str]:
-        rows = await db.scalars(
-            select(Asset.value)
-            .where(Asset.run_id == run.id, Asset.kind == kind.value)
-            .order_by(Asset.first_seen_at, Asset.value)
-        )
-        return list(rows)
-
-    found = await discovered(AssetKind.web) if form == "url" else await discovered(AssetKind.host)
-    allowed, outside = [], 0
-    for value in found:
+    kind = AssetKind.web if form == "url" else AssetKind.host
+    found = await db.execute(
+        select(Asset.value, Asset.data)
+        .where(Asset.run_id == run.id, Asset.kind == kind.value)
+        .order_by(Asset.first_seen_at, Asset.value)
+    )
+    allowed, outside, moved = [], 0, {}
+    for value, data in found:
         try:
             scope.check(value)
         except ScopeViolationError:
             outside += 1
         else:
             allowed.append(value)
+            if form == "url" and (data or {}).get("location"):
+                site = _site(urljoin(value, data["location"]))
+                if site != value:
+                    moved[value] = site
     if outside:
         log.add(
             "status", f"Left out {outside} discovered target(s) outside the scope.", manifest.name
         )
 
-    if form == "url" and allowed and "://" not in base:
-        base = ""  # the live web servers replace a bare host name
+    # A server that only sends visitors on to another one in the list has no pages itself
+    allowed = [a for a in allowed if moved.get(a) in moved or moved.get(a) not in allowed]
+    if form == "url" and base and "://" not in base:
+        if allowed:
+            base = ""  # the live web servers replace a bare host name
+        else:
+            base = _as_url(base, scope, log, manifest.name)
     combined = list(dict.fromkeys([*([base] if base else []), *allowed]))
     if len(combined) > MAX_CHAINED_TARGETS:
         log.add(
@@ -450,6 +459,25 @@ async def _targets(
             manifest.name,
         )
     return combined[:MAX_CHAINED_TARGETS]
+
+
+def _site(url: str) -> str:
+    """The server part of an address, spelled like a web asset."""
+    parts = urlsplit(results.normal_target(url))
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _as_url(target: str, scope: ScopePolicy, log: RunLog, step: str) -> str:
+    """Web tools need a full address. Without one, some of them silently test nothing."""
+    try:
+        kind = scope.check(target).kind
+    except ScopeViolationError:
+        return target  # the scope guard refuses it, with the reason
+    if kind == "cidr":
+        return target
+    url = f"https://{target.removeprefix('*.')}"
+    log.add("status", f"No web server is known yet, so this uses {url}. Run httpx first.", step)
+    return url
 
 
 # ── After the last step ──────────────────────────────────────────────────────

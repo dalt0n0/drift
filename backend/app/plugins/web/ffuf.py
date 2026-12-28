@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from app.plugins.base import BasePlugin
 from app.plugins.manifest import PluginManifest
@@ -44,6 +45,7 @@ class FfufPlugin(BasePlugin):
             wordlist,
             "-json",  # JSONL to stdout — no temp file, works in container
             "-noninteractive",
+            "-ac",  # leave out answers that the site gives to any path
             "-fc",
             filter_codes,
         ]
@@ -55,11 +57,7 @@ class FfufPlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
-        raw = result.stdout.strip()
-        if not raw:
-            return {"findings": [], "total": 0}
-
-        for line in raw.splitlines():
+        for line in result.stdout.splitlines():
             line = line.strip()
             if not line:
                 continue
@@ -80,4 +78,9 @@ class FfufPlugin(BasePlugin):
             except json.JSONDecodeError:
                 continue
 
-        return {"findings": findings, "total": len(findings)}
+        parsed = {"findings": findings, "total": len(findings)}
+        # ffuf reports success even if it could not reach the site
+        progress = re.findall(r"Progress: \[\d+/(\d+)\].*?Errors: (\d+)", result.stderr)
+        if progress and not findings and 0 < int(progress[-1][0]) <= int(progress[-1][1]):
+            parsed["error"] = f"All {progress[-1][0]} requests failed. Is the address right?"
+        return parsed

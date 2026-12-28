@@ -69,6 +69,7 @@ class HttpxPlugin(BasePlugin):
                         "host": data.get("host", ""),
                         "port": data.get("port", ""),
                         "scheme": data.get("scheme", ""),
+                        "location": data.get("location", ""),
                         "final_url": data.get("final_url", ""),
                     }
                 )

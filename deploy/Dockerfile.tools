@@ -93,9 +93,6 @@ RUN go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest && \
     go install github.com/projectdiscovery/katana/cmd/katana@latest && \
     go install github.com/ffuf/ffuf/v2@latest && \
     go install github.com/OJ/gobuster/v3@latest && \
-    go install github.com/epi052/feroxbuster@latest 2>/dev/null || \
-    # feroxbuster is Rust-based; install via cargo or prebuilt binary
-    curl -sL https://raw.githubusercontent.com/epi052/feroxbuster/main/install-nix.sh | bash 2>/dev/null || true && \
     go clean -cache -modcache
 
 # ── Update Nuclei templates ───────────────────────────────────────────
@@ -115,9 +112,14 @@ RUN git clone --depth 1 https://github.com/cddmp/enum4linux-ng /opt/enum4linux-n
     pip3 install --no-cache-dir --break-system-packages -r /opt/enum4linux-ng/requirements.txt && \
     ln -sf /opt/enum4linux-ng/enum4linux-ng.py /usr/local/bin/enum4linux-ng
 
-# ── NetExec (nxc) ─────────────────────────────────────────────────────
-RUN pip3 install --no-cache-dir --break-system-packages netexec 2>/dev/null || \
-    pip3 install --no-cache-dir --break-system-packages crackmapexec 2>/dev/null || true
+# ── Tools that Kali packages ──────────────────────────────────────────
+# testssl.sh is installed above, but Kali calls the program "testssl"
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        feroxbuster \
+        netexec \
+        theharvester \
+    && rm -rf /var/lib/apt/lists/* && \
+    ln -s /usr/bin/testssl /usr/local/bin/testssl.sh
 
 # ── OWASP ZAP ────────────────────────────────────────────────────────
 # Resolve latest release dynamically so the tag never rots.
@@ -134,7 +136,6 @@ RUN ZAP_VER=$(curl -fsSL https://api.github.com/repos/zaproxy/zaproxy/releases/l
 
 # ── Python-based tools ───────────────────────────────────────────────
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
-    theHarvester \
     sherlock-project \
     sslyze \
     playwright
@@ -159,6 +160,13 @@ RUN mkdir -p /opt/drift/wordlists && printf '%s\n' \
     swagger-ui.html test upload uploads v1 v2 web.config wp-admin \
     wp-login.php xmlrpc.php \
     > /opt/drift/wordlists/minimal.txt
+
+# ── Every program must be there ───────────────────────────────────────
+RUN for tool in subfinder amass assetfinder dnsx httpx waybackurls gau theHarvester sherlock \
+        nmap masscan naabu rustscan nuclei zap.sh ffuf feroxbuster katana gobuster wapiti \
+        nikto sslyze testssl.sh enum4linux-ng nxc smbmap ldapsearch onesixtyone; do \
+        command -v "$tool" > /dev/null || { echo "Missing: $tool"; exit 1; }; \
+    done
 
 # ── Non-root user ─────────────────────────────────────────────────────
 RUN groupadd -r -g 1000 drift && \

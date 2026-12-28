@@ -1,0 +1,2 @@
+.git                 (Status: 301) [Size: 170] [--> https://www.lab.test/.git/]
+admin                (Status: 301) [Size: 170] [--> https://www.lab.test/admin/]

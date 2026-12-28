@@ -93,6 +93,8 @@ services:
   worker:
     <<: *backend
     command: ["python", "-m", "app.worker"]
+    # Do not try the host's own domain for names that do not exist
+    dns_search: .
     environment:
       <<: *backend-env
       # Tools run inside this container through "docker exec"
@@ -130,6 +132,7 @@ services:
       context: .
       dockerfile: Dockerfile.tools
     restart: unless-stopped
+    dns_search: .
     # No secrets and no way to the database: this container handles hostile input
     volumes:
       - toolswork:/work

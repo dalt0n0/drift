@@ -9,7 +9,8 @@ from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
 _DEFAULT_WORDLIST = "/usr/share/seclists/Discovery/Web-Content/common.txt"
-_LINE_RE = re.compile(r"^(/[^\s]*)\s+\(Status:\s*(\d+)\)")
+# Older versions print "/admin", newer ones "admin"
+_LINE_RE = re.compile(r"^/?(\S*)\s+\(Status:\s*(\d+)\)")
 
 
 class GobusterPlugin(BasePlugin):
@@ -46,11 +47,13 @@ class GobusterPlugin(BasePlugin):
             str(threads),
             "--no-error",
             "-q",
+            "-k",  # a certificate that is not trusted is no reason to stop
         ]
         if inputs.get("extensions"):
             cmd.extend(["-x", inputs["extensions"]])
         if inputs.get("status_codes"):
-            cmd.extend(["-s", inputs["status_codes"]])
+            # The default blacklist cannot be combined with a list of wanted codes
+            cmd.extend(["-s", inputs["status_codes"], "-b", ""])
         return cmd
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
@@ -62,7 +65,7 @@ class GobusterPlugin(BasePlugin):
             # Standard gobuster output: /path (Status: 200) [Size: 1234]
             m = _LINE_RE.match(line)
             if m:
-                path, status = m.group(1), int(m.group(2))
+                path, status = "/" + m.group(1), int(m.group(2))
                 # Extract size if present
                 size_match = re.search(r"\[Size:\s*(\d+)\]", line)
                 size = int(size_match.group(1)) if size_match else 0

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+import heapq
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 
@@ -24,7 +25,18 @@ class PluginManifest:
     # What it takes: "domain", "host" (a name or address), "url", or "any" of them
     target_form: str = "any"
     multi_target: bool = False  # one command can take several targets
+    addresses_only: bool = False  # give it the addresses of a host instead of its name
+    needs_root: bool = False  # needs raw sockets, which only root has in the tools container
     experimental: bool = False  # not yet checked against the real tool's output
+
+
+def _stage(plugin: PluginManifest) -> tuple:
+    """Tools that discover targets go before those that test them, and quiet ones first."""
+    return (
+        {"recon": 0, "scanning": 1}.get(plugin.category, 2),
+        plugin.target_form != "domain",
+        plugin.is_intrusive,
+    )
 
 
 class CyclicDependencyError(Exception):
@@ -79,16 +91,17 @@ class PluginRegistry:
                 their dependencies exist). If None, sort all registered plugins.
 
         Returns:
-            List of plugin names in dependency-safe execution order.
+            List of plugin names in dependency-safe execution order. Among tools that do
+            not depend on each other, see ``_stage``, then the order in which they were given.
 
         Raises:
             PluginNotFoundError: If a plugin or its dependency is not registered.
             CyclicDependencyError: If the dependency graph has a cycle.
         """
         if plugin_names is None:
-            names = set(self._plugins.keys())
+            names = list(self._plugins)
         else:
-            names = set(plugin_names)
+            names = list(dict.fromkeys(plugin_names))
 
         # Validate all requested plugins exist
         for name in names:
@@ -112,23 +125,22 @@ class PluginRegistry:
                     in_degree[name] += 1
 
         # Kahn's algorithm
-        queue: deque[str] = deque()
-        for name in names:
-            if in_degree[name] == 0:
-                queue.append(name)
+        rank = {name: (*_stage(self._plugins[name]), i) for i, name in enumerate(names)}
+        queue = [(rank[name], name) for name in names if in_degree[name] == 0]
+        heapq.heapify(queue)
 
         sorted_order: list[str] = []
         while queue:
-            node = queue.popleft()
+            _, node = heapq.heappop(queue)
             sorted_order.append(node)
             for neighbor in graph[node]:
                 in_degree[neighbor] -= 1
                 if in_degree[neighbor] == 0:
-                    queue.append(neighbor)
+                    heapq.heappush(queue, (rank[neighbor], neighbor))
 
         if len(sorted_order) != len(names):
             # Find cycle participants
-            remaining = names - set(sorted_order)
+            remaining = set(names) - set(sorted_order)
             raise CyclicDependencyError(f"Cyclic dependency detected among plugins: {remaining}")
 
         return sorted_order

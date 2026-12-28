@@ -137,6 +137,34 @@ async def test_tools_that_take_one_target_run_once_per_target(db, engagement, to
     assert targets == {"https://a.example.com/x", "https://b.example.com/x"}
 
 
+async def test_web_tools_get_a_full_address_without_httpx(db, engagement, tools):
+    _, calls = tools
+    await _queue(db, engagement, ["nikto"])
+    await run_next()
+    assert calls[0][0][2] == "https://example.com"
+    text = " ".join(await db.scalars(select(RunEvent.text)))
+    assert "No web server is known yet" in text
+
+
+async def test_server_that_only_redirects_to_another_is_left_out(db, engagement, tools):
+    outputs, calls = tools
+    db.add(ScopeItem(engagement_id=engagement.id, type="wildcard", value="*.example.com"))
+    outputs["httpx"] = "\n".join(
+        json.dumps(site)
+        for site in (
+            {"url": "https://example.com", "location": "https://www.example.com/"},
+            {"url": "https://www.example.com", "location": "/en/"},
+            {"url": "https://old.example.com", "location": "https://elsewhere.example/"},
+        )
+    )
+    await _queue(db, engagement, ["httpx", "nikto"])
+    await run_next()
+    assert {cmd[2] for cmd, _ in calls[1:]} == {
+        "https://www.example.com",
+        "https://old.example.com",
+    }
+
+
 @pytest.mark.parametrize("change", ["exclude", "pause", "authorization"])
 async def test_changes_apply_before_the_next_target(db, engagement, tools, monkeypatch, change):
     outputs, calls = tools

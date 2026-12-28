@@ -32,7 +32,9 @@ class KatanaPlugin(BasePlugin):
 
         cmd = [
             "katana",
-            "-json",
+            "-jsonl",
+            "-omit-raw",
+            "-omit-body",
             "-silent",
             "-depth",
             str(depth),
@@ -54,13 +56,13 @@ class KatanaPlugin(BasePlugin):
             if not line:
                 continue
             try:
-                data = json.loads(line)
+                data = json.loads(line).get("request", {})
                 endpoint = data.get("endpoint", "")
                 if endpoint:
                     urls.append(
                         {
                             "url": endpoint,
-                            "method": data.get("request", {}).get("method", "GET"),
+                            "method": data.get("method", "GET"),
                             "source": data.get("source", ""),
                             "tag": data.get("tag", ""),
                             "attribute": data.get("attribute", ""),

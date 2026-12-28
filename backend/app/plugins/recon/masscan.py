@@ -22,6 +22,8 @@ class MasscanPlugin(BasePlugin):
         safe_mode_allowed=False,
         target_form="host",
         multi_target=True,
+        addresses_only=True,
+        needs_root=True,
     )
 
     def build_command(self, inputs: dict) -> list[str]:
@@ -46,49 +48,25 @@ class MasscanPlugin(BasePlugin):
         import json
 
         ports = []
-        # Masscan JSON is an array with trailing comma issues
-        stdout = result.stdout.strip()
-        if stdout.startswith("["):
-            # Fix trailing comma before ]
-            stdout = stdout.rstrip().rstrip(",") + "]"
-            if not stdout.endswith("]"):
-                stdout += "]"
-
-        try:
-            data = json.loads(stdout)
-            for entry in data:
-                if not isinstance(entry, dict):
-                    continue
-                ip = entry.get("ip", "")
-                for port_info in entry.get("ports", []):
-                    ports.append(
-                        {
-                            "ip": ip,
-                            "port": port_info.get("port", 0),
-                            "protocol": port_info.get("proto", "tcp"),
-                            "status": port_info.get("status", "open"),
-                            "service": port_info.get("service", {}).get("name", ""),
-                        }
-                    )
-        except json.JSONDecodeError:
-            # Fallback: parse line-by-line
-            for line in result.stdout.splitlines():
-                line = line.strip()
-                if '"ip"' in line:
-                    try:
-                        entry = json.loads(line.rstrip(","))
-                        ip = entry.get("ip", "")
-                        for port_info in entry.get("ports", []):
-                            ports.append(
-                                {
-                                    "ip": ip,
-                                    "port": port_info.get("port", 0),
-                                    "protocol": port_info.get("proto", "tcp"),
-                                    "status": "open",
-                                }
-                            )
-                    except json.JSONDecodeError:
-                        continue
+        # One host per line, with commas on lines of their own
+        for line in result.stdout.splitlines():
+            line = line.strip().strip(",")
+            if '"ip"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            for port_info in entry.get("ports", []):
+                ports.append(
+                    {
+                        "ip": entry.get("ip", ""),
+                        "port": port_info.get("port", 0),
+                        "protocol": port_info.get("proto", "tcp"),
+                        "status": port_info.get("status", "open"),
+                        "service": port_info.get("service", {}).get("name", ""),
+                    }
+                )
 
         return {
             "ports": ports,

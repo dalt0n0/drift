@@ -185,8 +185,13 @@ def test_every_parameter_list_belongs_to_a_real_plugin():
         assert get_plugin_class(name) is not None, name
 
 
-async def test_every_plugin_builds_a_command_with_its_parameters(commands):
+async def test_every_plugin_builds_a_command_with_its_parameters(commands, monkeypatch):
     """The accepted values must be ones build_command can use."""
+
+    async def one_address(host: str) -> list[str]:
+        return ["203.0.113.5"]
+
+    monkeypatch.setattr("app.plugins.scope_guard.resolve_host", one_address)
     samples = {
         "ports": "80,443",
         "top_ports": "100",

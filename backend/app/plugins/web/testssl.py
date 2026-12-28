@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from app.plugins.base import BasePlugin
 from app.plugins.manifest import PluginManifest
@@ -18,6 +19,11 @@ _SEVERITY_MAP = {
     "WARN": "low",
     "NOT ok": "medium",
 }
+
+# The JSON goes to stdout together with the readable report, so pick out the entries
+_ENTRY_RE = re.compile(r'\{\s*"id"\s*:')
+# "WARN" is about problems of the scan itself, not about the server
+_NOT_A_PROBLEM = ("OK", "INFO", "WARN")
 
 
 class TestsslPlugin(BasePlugin):
@@ -52,36 +58,26 @@ class TestsslPlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
-        raw = result.stdout.strip()
-        if not raw:
-            return {"findings": [], "total": 0}
-
-        try:
-            entries = json.loads(raw)
-            if not isinstance(entries, list):
-                entries = [entries]
-            for entry in entries:
-                severity_str = entry.get("severity", "INFO").upper()
-                severity = _SEVERITY_MAP.get(severity_str, "info")
-                if severity_str in ("OK", "INFO") and entry.get("finding", "").lower() in (
-                    "yes",
-                    "offered",
-                    "",
-                ):
-                    continue
-                findings.append(
-                    {
-                        "id": entry.get("id", ""),
-                        "ip": entry.get("ip", ""),
-                        "port": entry.get("port", ""),
-                        "finding": entry.get("finding", ""),
-                        "severity": severity,
-                        "cve": entry.get("cve", ""),
-                        "cwe": entry.get("cwe", ""),
-                    }
-                )
-        except (json.JSONDecodeError, AttributeError, TypeError):
-            # testssl.sh may produce partial output; skip unparseable
-            pass
+        for match in _ENTRY_RE.finditer(result.stdout):
+            try:
+                entry, _ = json.JSONDecoder().raw_decode(result.stdout, match.start())
+            except json.JSONDecodeError:
+                continue
+            severity = _SEVERITY_MAP.get(entry.get("severity", "INFO").upper(), "info")
+            name = entry.get("id", "")
+            # Single ciphers repeat what the "cipherlist_" entries say about all of them
+            if entry.get("severity") in _NOT_A_PROBLEM or name.startswith(("cipher-", "overall_")):
+                continue
+            findings.append(
+                {
+                    "id": name,
+                    "ip": entry.get("ip", ""),
+                    "port": entry.get("port", ""),
+                    "finding": entry.get("finding", ""),
+                    "severity": severity,
+                    "cve": entry.get("cve", ""),
+                    "cwe": entry.get("cwe", ""),
+                }
+            )
 
         return {"findings": findings, "total": len(findings)}

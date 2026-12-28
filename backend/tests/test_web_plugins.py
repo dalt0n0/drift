@@ -327,17 +327,11 @@ class TestKatanaPlugin:
         assert "katana" in cmd
         assert "-depth" in cmd
         assert "5" in cmd
-        assert "-json" in cmd
+        assert "-jsonl" in cmd
 
     def test_parse_output_json(self):
         p = self.Plugin()
-        line = json.dumps(
-            {
-                "endpoint": "https://example.com/api",
-                "source": "katana",
-                "request": {"method": "GET"},
-            }
-        )
+        line = json.dumps({"request": {"method": "GET", "endpoint": "https://example.com/api"}})
         parsed = p.parse_output(make_result(line), {})
         assert parsed["total"] == 1
         assert parsed["urls"][0]["url"] == "https://example.com/api"

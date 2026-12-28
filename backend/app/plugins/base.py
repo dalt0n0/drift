@@ -84,7 +84,8 @@ class BasePlugin(ABC):
             inputs: Original inputs for context.
 
         Returns:
-            Dict with structured output (findings, subdomains, ports, etc.)
+            Dict with structured output (findings, subdomains, ports, etc.). An "error"
+            marks the step as failed, for tools that report success regardless.
         """
         ...
 
@@ -154,6 +155,7 @@ class BasePlugin(ABC):
                 timeout=timeout,
                 publish=publish_safely if publish else None,
                 tools_container=tools_container,
+                as_root=self.manifest.needs_root,
             )
             result = await runner.run(cmd, stdin=self.build_stdin(inputs))
 
@@ -178,7 +180,8 @@ class BasePlugin(ABC):
                     names.append(name)
             # Some scanners exit with a code that counts the problems they found
             useful = any(parsed.get(key) for key in RESULT_KEYS)
-            ok = not result.timed_out and (result.exit_code == 0 or useful)
+            problem = parsed.pop("error", None)
+            ok = not result.timed_out and not problem and (result.exit_code == 0 or useful)
 
             if publish:
                 await publish(
@@ -200,6 +203,7 @@ class BasePlugin(ABC):
                 "duration_seconds": result.duration_seconds,
                 "artifacts": names,
                 "parsed": parsed,
+                "error": problem,
                 # Include stderr tail so executor can surface a useful error message
                 "stderr": result.stderr[-500:] if result.stderr else "",
             }
