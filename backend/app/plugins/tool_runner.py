@@ -33,18 +33,21 @@ _KILL_SCRIPT = (
 )
 
 
-def container_command(container: str, cmd: list[str], pid_file: str, timeout: int) -> list[str]:
+def container_command(
+    container: str, cmd: list[str], pid_file: str, timeout: int, user: str = "drift"
+) -> list[str]:
     """Wrap a command so that it runs in the tools container and can be stopped there."""
     return [
-        *("docker", "exec", "-i", container),
+        *("docker", "exec", "-i", "-u", user, container),
         *("setsid", "-w", "timeout", "-k", "5", str(timeout)),
         *("sh", "-c", _START_SCRIPT, pid_file),
         *cmd,
     ]
 
 
-def container_kill_command(container: str, pid_file: str) -> list[str]:
-    return ["docker", "exec", container, "sh", "-c", _KILL_SCRIPT, pid_file]
+def container_kill_command(container: str, pid_file: str, user: str = "drift") -> list[str]:
+    # Without the KILL capability, even root can only stop its own processes
+    return ["docker", "exec", "-u", user, container, "sh", "-c", _KILL_SCRIPT, pid_file]
 
 
 @dataclass
@@ -80,10 +83,12 @@ class ToolRunner:
         timeout: int = 300,
         publish: Callable[[dict], Coroutine] | None = None,
         tools_container: str = "",
+        as_root: bool = False,
     ):
         self.timeout = timeout
         self.publish = publish
         self.tools_container = tools_container
+        self.container_user = "root" if as_root else "drift"
 
     async def _emit(self, event: dict) -> None:
         """Publish an event if a publish callback is set."""
@@ -122,8 +127,9 @@ class ToolRunner:
         kill_command: list[str] | None = None
         if self.tools_container:
             pid_file = f"/tmp/drift-{uuid.uuid4().hex}.pid"  # nosec B108: in the container
-            kill_command = container_kill_command(self.tools_container, pid_file)
-            cmd = container_command(self.tools_container, cmd, pid_file, self.timeout + 10)
+            where = (self.tools_container, self.container_user)
+            kill_command = container_kill_command(where[0], pid_file, where[1])
+            cmd = container_command(where[0], cmd, pid_file, self.timeout + 10, where[1])
 
         # Arguments can hold passwords, so they are not logged
         logger.info("tool_runner.start", cmd=tool_name, timeout=self.timeout)

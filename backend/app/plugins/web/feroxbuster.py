@@ -43,7 +43,10 @@ class FeroxbusterPlugin(BasePlugin):
             "--depth",
             str(depth),
             "--json",
-            "--quiet",
+            "--output",
+            "/dev/stdout",
+            "--silent",
+            "--insecure",
             "--no-state",
         ]
         for code in filter_codes:

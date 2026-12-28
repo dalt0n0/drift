@@ -41,23 +41,15 @@ class NiktoPlugin(BasePlugin):
         findings = []
         raw = (result.stdout or "") + "\n" + (result.stderr or "")
 
-        # Parse nikto text output lines like:
-        # + /path: Description of finding (OSVDB-12345)
-        _SKIP_PATH = re.compile(
-            r"^(\d|Server|Retrieved|No CGI|Allowed HTTP|Target IP|Target Host|Target Port|End Time|Start Time)",
-            re.IGNORECASE,
+        # Findings name a path: "+ [013587] /path: Description" or, in older versions,
+        # "+ OSVDB-123: /path: Description". Other lines describe the scan itself.
+        pattern = re.compile(
+            r"^\+\s+(?:\[\d+\]\s+)?(?:OSVDB-\d+:\s+)?(/\S*):\s+(.+)$", re.MULTILINE
         )
-        _SKIP_MSG = re.compile(
-            r"(\d+\s+errors?\s+and\s+\d+\s+items?\s+reported|\d+\s+host.{0,20}test|\d{2}:\d{2}:\d{2})",
-            re.IGNORECASE,
-        )
-        pattern = re.compile(r"^\+\s+(.+?):\s+(.+)$", re.MULTILINE)
         for m in pattern.finditer(raw):
             path = m.group(1).strip()
             msg = m.group(2).strip()
-            if _SKIP_PATH.match(path) or _SKIP_MSG.search(msg) or _SKIP_MSG.search(path):
-                continue
-            osvdb_match = re.search(r"OSVDB-(\d+)", msg)
+            osvdb_match = re.search(r"OSVDB-(\d+)", m.group(0))
             findings.append(
                 {
                     "path": path,

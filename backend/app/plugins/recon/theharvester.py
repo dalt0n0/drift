@@ -29,7 +29,7 @@ class TheHarvesterPlugin(BasePlugin):
         target = targets[0] if targets else ""
         sources = inputs.get(
             "sources",
-            "anubis,baidu,bing,certspotter,crtsh,dnsdumpster,hackertarget,otx,rapiddns,threatminer,urlscan,virustotal",
+            "certspotter,crtsh,hackertarget,otx,rapiddns,urlscan",  # none needs an API key
         )
         return [
             "theHarvester",
@@ -37,50 +37,37 @@ class TheHarvesterPlugin(BasePlugin):
             target,
             "-b",
             sources,
-            "-f",
-            "/dev/stdout",
         ]
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         import re
 
-        emails = []
+        emails: dict[str, dict] = {}
         subdomains = []
         hosts = []
 
-        # theHarvester outputs mixed format; parse known patterns
+        # Lists follow a heading such as "[*] Hosts found: 12" and a line of dashes
+        section = ""
         for line in result.stdout.splitlines():
             line = line.strip()
-            if not line:
+            heading = re.match(r"\[[*!]\]\s*(.*)", line)
+            if heading:
+                found = re.match(r"(\w+) found: \d+", heading.group(1))
+                section = found.group(1).lower() if found else ""
+            elif not line or not line.strip("-"):
                 continue
-
-            # Email pattern
-            email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", line)
-            if email_match:
-                email = email_match.group(0).lower()
-                if email not in [e["email"] for e in emails]:
-                    emails.append({"email": email, "source": "theharvester"})
-                continue
-
-            # IP:hostname pattern
-            if ":" in line and not line.startswith("["):
-                parts = line.split(":")
-                if len(parts) == 2:
-                    hosts.append(
-                        {
-                            "ip": parts[0].strip(),
-                            "hostname": parts[1].strip(),
-                            "source": "theharvester",
-                        }
-                    )
-                continue
-
-            # Subdomain pattern
-            if "." in line and not line.startswith("[") and not line.startswith("*"):
-                subdomains.append({"subdomain": line, "source": "theharvester"})
+            elif section == "emails" and "@" in line:
+                emails[line.lower()] = {"email": line.lower(), "source": "theharvester"}
+            elif section == "hosts":
+                name, _, address = line.partition(":")
+                if address:
+                    address = address.split(",")[0].strip()
+                    hosts.append({"ip": address, "hostname": name, "source": "theharvester"})
+                else:
+                    subdomains.append({"subdomain": name, "source": "theharvester"})
 
         return {
-            "emails": emails,
+            "emails": list(emails.values()),
             "subdomains": subdomains,
             "hosts": hosts,
             "total_emails": len(emails),

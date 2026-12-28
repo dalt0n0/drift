@@ -99,7 +99,7 @@ class SslyzePlugin(BasePlugin):
                     result_data = vuln_result.get("result", {})
                     if (
                         result_data.get("is_vulnerable_to_heartbleed")
-                        or result_data.get("robot_result") not in (None, "NOT_VULNERABLE_NO_ORACLE")
+                        or str(result_data.get("robot_result")).startswith("VULNERABLE")
                         or result_data.get("supports_compression")
                         or result_data.get("is_vulnerable_to_ccs_injection")
                         or result_data.get("is_vulnerable_to_client_renegotiation_dos")

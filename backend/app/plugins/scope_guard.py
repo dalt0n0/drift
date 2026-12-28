@@ -52,6 +52,10 @@ class ScopeViolationError(Exception):
 async def resolve_host(host: str) -> list[str]:
     """Resolve a hostname. Returns [] if the name does not exist."""
     loop = asyncio.get_running_loop()
+    if "." in host:
+        # A complete name. Otherwise the server's own domain is tried after it, and
+        # "missing.example.com" can turn into "missing.example.com.my-office.net".
+        host = host.rstrip(".") + "."
     try:
         infos = await asyncio.wait_for(
             loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), _DNS_TIMEOUT_SECONDS
@@ -132,7 +136,18 @@ class ScopePolicy:
             return target.host  # tools take the base domain, not "*.example.com"
         return target.value
 
-    async def _check_resolved_addresses(self, raw: str, target: Target) -> None:
+    async def authorize_addresses(self, raw: str) -> list[str]:
+        """Like ``authorize``, for tools that take addresses but no names."""
+        target = self.check(raw)
+        if target.network is not None:
+            return [target.host]
+        addresses = await self._check_resolved_addresses(raw, target)
+        if not addresses:
+            raise ScopeViolationError(raw, f"{target.host} has no address")
+        # Most servers have no IPv6 route, and one bad address would stop the whole scan
+        return [a for a in addresses if ":" not in a] or addresses
+
+    async def _check_resolved_addresses(self, raw: str, target: Target) -> list[str]:
         try:
             addresses = await resolve_host(target.host)
         except (TimeoutError, OSError, UnicodeError) as e:
@@ -153,6 +168,7 @@ class ScopePolicy:
                     raise ScopeViolationError(
                         raw, f"{target.host} resolves to the excluded address {address}"
                     )
+        return addresses
 
 
 def check_username(raw: str) -> str:
@@ -194,6 +210,8 @@ def scope_guard(func):
             try:
                 if kind == "username":
                     allowed.append(check_username(raw))
+                elif getattr(self.manifest, "addresses_only", False):
+                    allowed.extend(await scope.authorize_addresses(raw))
                 else:
                     allowed.append(await scope.authorize(raw))
             except ScopeViolationError as e:
@@ -205,6 +223,7 @@ def scope_guard(func):
 
         if not allowed:
             return await refuse("no_valid_targets", "No valid targets after scope validation")
+        allowed = list(dict.fromkeys(allowed))
         return await func(self, {**inputs, "targets": allowed}, run_id, publish)
 
     return wrapper

@@ -39,8 +39,8 @@ pytestmark = pytest.mark.skipif(not _available(), reason="needs a Linux shell")
 @pytest.fixture
 def container(monkeypatch):
     start, kill = tool_runner.container_command, tool_runner.container_kill_command
-    monkeypatch.setattr(tool_runner, "container_command", lambda *a: [*SHELL, *start(*a)[4:]])
-    monkeypatch.setattr(tool_runner, "container_kill_command", lambda *a: [*SHELL, *kill(*a)[3:]])
+    monkeypatch.setattr(tool_runner, "container_command", lambda *a: [*SHELL, *start(*a)[6:]])
+    monkeypatch.setattr(tool_runner, "container_kill_command", lambda *a: [*SHELL, *kill(*a)[5:]])
 
 
 def _alive(mark: str) -> bool:
