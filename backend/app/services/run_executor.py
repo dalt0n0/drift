@@ -436,7 +436,10 @@ async def _targets(
         else:
             allowed.append(value)
             if form == "url" and (data or {}).get("location"):
-                site = _site(urljoin(value, data["location"]))
+                try:
+                    site = _site(urljoin(value, data["location"]))
+                except ValueError:
+                    continue  # the server sent a broken address, so keep it as a target
                 if site != value:
                     moved[value] = site
     if outside:
@@ -470,12 +473,13 @@ def _site(url: str) -> str:
 def _as_url(target: str, scope: ScopePolicy, log: RunLog, step: str) -> str:
     """Web tools need a full address. Without one, some of them silently test nothing."""
     try:
-        kind = scope.check(target).kind
+        checked = scope.check(target)
     except ScopeViolationError:
         return target  # the scope guard refuses it, with the reason
-    if kind == "cidr":
+    if checked.kind == "cidr":
         return target
-    url = f"https://{target.removeprefix('*.')}"
+    host = f"[{checked.host}]" if ":" in checked.host else checked.host
+    url = f"https://{host}" + (f":{checked.port}" if checked.port else "")
     log.add("status", f"No web server is known yet, so this uses {url}. Run httpx first.", step)
     return url
 

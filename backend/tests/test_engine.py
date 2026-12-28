@@ -146,6 +146,31 @@ async def test_web_tools_get_a_full_address_without_httpx(db, engagement, tools)
     assert "No web server is known yet" in text
 
 
+@pytest.mark.parametrize(
+    "target, url",
+    [
+        ("2001:4860:4860::8888", "https://[2001:4860:4860::8888]"),
+        ("[2001:4860:4860::8888]:8443", "https://[2001:4860:4860::8888]:8443"),
+        ("8.8.8.8:8443", "https://8.8.8.8:8443"),
+    ],
+)
+async def test_web_tools_get_a_full_address_for_an_ip(db, engagement, tools, target, url):
+    _, calls = tools
+    for value in ("2001:4860:4860::8888", "8.8.8.8"):
+        db.add(ScopeItem(engagement_id=engagement.id, type="ip", value=value))
+    await _queue(db, engagement, ["nikto"], target=target)
+    await run_next()
+    assert [cmd[2] for cmd, _ in calls] == [url]
+
+
+async def test_a_broken_redirect_does_not_stop_the_next_tool(db, engagement, tools):
+    outputs, calls = tools
+    outputs["httpx"] = json.dumps({"url": "https://example.com", "location": "http://["})
+    await _queue(db, engagement, ["httpx", "nikto"])
+    await run_next()
+    assert [cmd[2] for cmd, _ in calls[1:]] == ["https://example.com"]
+
+
 async def test_server_that_only_redirects_to_another_is_left_out(db, engagement, tools):
     outputs, calls = tools
     db.add(ScopeItem(engagement_id=engagement.id, type="wildcard", value="*.example.com"))

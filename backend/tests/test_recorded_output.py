@@ -164,7 +164,9 @@ async def test_names_are_looked_up_without_the_servers_own_domain(monkeypatch):
         asked.append(host)
         return []
 
-    monkeypatch.setattr("socket.getaddrinfo", lookup)
-    await _real_resolve_host("mail.example.com")
-    await _real_resolve_host("intranet")
+    # Only for these two calls, because the database connection looks up names too
+    with monkeypatch.context() as patch:
+        patch.setattr("socket.getaddrinfo", lookup)
+        await _real_resolve_host("mail.example.com")
+        await _real_resolve_host("intranet")
     assert asked == ["mail.example.com.", "intranet"]
