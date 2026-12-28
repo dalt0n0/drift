@@ -1,0 +1,29 @@
+Read proxies.yaml from /etc/theHarvester/proxies.yaml
+*******************************************************************
+* theHarvester 4.11.1                                             *
+* Coded by Christian Martorella                                   *
+* Edge-Security Research                                          *
+* cmartorella@edge-security.com                                   *
+*                                                                 *
+*******************************************************************
+
+[*] Target: example.com 
+
+Read api-keys.yaml from /etc/theHarvester/api-keys.yaml
+	Searching results.
+[*] Searching Certspotter. 
+
+[*] No IPs found.
+
+[*] Emails found: 1
+----------------------
+info@example.com
+
+[*] No people found.
+
+[*] Hosts found: 4
+---------------------
+*.example.com
+*.example.com:192.0.2.14
+vpn.example.com:192.0.2.10
+www.example.com

@@ -2,6 +2,7 @@
 
 The files in ``recorded/`` come from the programs in the tools container, run against a
 test website (nginx with a self-signed certificate) as "lab.test" and "www.lab.test".
+theharvester.txt is shortened, with addresses and the e-mail address made up.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from app.plugins.manifest import PluginRegistry
 from app.plugins.registry import get_plugin_class, register_all_plugins
 from app.plugins.scope_guard import ScopePolicy, ScopeViolationError
 from app.plugins.tool_runner import ToolResult, container_command, container_kill_command
-from app.services.results import findings_from
+from app.services.results import assets_from, findings_from
 
 SITE = "https://www.lab.test"
 _real_resolve_host = sg.resolve_host  # the tests replace it
@@ -75,6 +76,17 @@ def test_nikto_header_with_changing_contents_is_one_finding():
         line = f"+ [999100] /: Uncommon header(s) 'x-seen-by' found, with contents: {value}.\n"
         prints |= {f.fingerprint() for f in findings_from("nikto", parse("nikto", line), SITE)}
     assert len(prints) == 1
+
+
+def test_theharvester():
+    parsed = parse("theharvester", recorded("theharvester"), target="example.com")
+    assert parsed["emails"] == [{"email": "info@example.com", "source": "theharvester"}]
+    hosts = {a.value: a.data for a in assets_from("theharvester", parsed)}
+    assert hosts == {
+        "example.com": {"addresses": ["192.0.2.14"]},
+        "vpn.example.com": {"addresses": ["192.0.2.10"]},
+        "www.example.com": {},
+    }
 
 
 def test_ffuf_that_reached_nothing_is_a_failure():
