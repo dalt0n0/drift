@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { getRuns, getScope } from '../api'
 import LaunchDialog from '../components/LaunchDialog'
 import { Button, Empty, Pager, Pending, RunStatusPill } from '../components/ui'
 import { atLeast } from '../lib/access'
 import { useEngagement } from '../lib/context'
 import { moment } from '../lib/format'
+import { useRuns, useScope } from '../lib/stages'
 import type { Run } from '../types'
 
 export const runTitle = (run: Run) => {
@@ -19,12 +18,8 @@ export default function Scans() {
   const { user, engagement: e } = useEngagement()
   const [page, setPage] = useState(1)
   const [launching, setLaunching] = useState(false)
-  const scope = useQuery({ queryKey: ['scope', e.id], queryFn: () => getScope(e.id) })
-  const runs = useQuery({
-    queryKey: ['runs', e.id, page],
-    queryFn: () => getRuns(e.id, page),
-    refetchInterval: query => (query.state.data?.items.some(r => r.status === 'running' || r.status === 'pending') ? 4000 : false),
-  })
+  const scope = useScope(e.id)
+  const runs = useRuns(e.id, page)
   const reason = e.status !== 'active' && e.status !== 'draft' ? `The engagement is ${e.status}.`
     : scope.data && !scope.data.some(s => !s.is_excluded) ? 'Add a target to the scope first.' : null
 
@@ -34,7 +29,7 @@ export default function Scans() {
         <h1>Scans</h1>
         {atLeast(user, 'tester') && (
           <>
-            {reason && <span className="muted small">{reason} <Link className="link" to={`/e/${e.id}`}>Open overview</Link></span>}
+            {reason && <span className="muted small">{reason} <Link className="link" to={`/e/${e.id}/setup`}>Open setup</Link></span>}
             <Button variant="primary" icon="play" disabled={!!reason || !scope.data} onClick={() => setLaunching(true)}>New scan</Button>
           </>
         )}

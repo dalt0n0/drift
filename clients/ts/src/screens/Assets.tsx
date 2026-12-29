@@ -39,7 +39,7 @@ export default function Assets() {
   return (
     <div className="page">
       <div className="head">
-        <h1>Assets</h1>
+        <h1>Targets</h1>
         {atLeast(user, 'tester') && <Button icon="upload" onClick={() => setImporting(true)}>Import results</Button>}
       </div>
       <div className="stack">
@@ -49,14 +49,14 @@ export default function Assets() {
             <button key={k} className={kind === k ? 'active' : ''} aria-pressed={kind === k} onClick={() => update({ kind: k })}>{KINDS[k]} {counts[k] ?? 0}</button>
           ))}
         </div>
-        <div style={{ maxWidth: 320 }}><SearchBox value={q} onChange={value => update({ q: value })} placeholder="Search assets" /></div>
+        <div style={{ maxWidth: 320 }}><SearchBox value={q} onChange={value => update({ q: value })} placeholder="Search targets" /></div>
         <Pending query={assets}>
           {assets.data?.total === 0
-            ? <Empty icon="globe" title={q || kind ? 'Nothing matches' : 'No assets yet'}>{!q && !kind && <p>Scans add what they discover. You can also import results from Nmap, Burp or Nessus.</p>}</Empty>
+            ? <Empty icon="globe" title={q || kind ? 'Nothing matches' : 'No targets found yet'}>{!q && !kind && <p>Scans add what they discover. You can also import results from Nmap, Burp or Nessus.</p>}</Empty>
             : (
               <div className="card flush table-wrap">
                 <table>
-                  <thead><tr><th>Asset</th><th>Details</th><th>Found by</th><th>Last seen</th></tr></thead>
+                  <thead><tr><th>Target</th><th>Details</th><th>Found by</th><th>Last seen</th></tr></thead>
                   <tbody>
                     {assets.data?.items.map(a => (
                       <tr key={a.id}>
@@ -86,7 +86,7 @@ function ImportDialog({ id, onClose }: { id: string; onClose: () => void }) {
     return (
       <FormDialog title="Import finished" submit="Done" onClose={onClose} onSubmit={async () => undefined}>
         <Notice tone="ok">
-          Read a file from {done.source}: {plural(done.new_assets, 'new asset')} and {plural(done.new_findings, 'new finding')} to review. {done.known > 0 && `${done.known} were known already. `}
+          Read a file from {done.source}: {plural(done.new_assets, 'new target')} and {plural(done.new_findings, 'new finding')} to review. {done.known > 0 && `${done.known} were known already. `}
           {done.out_of_scope > 0 && `${done.out_of_scope} outside the scope were left out.`}
         </Notice>
       </FormDialog>

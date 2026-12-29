@@ -23,6 +23,9 @@ const answers: Record<string, unknown> = {
   '/engagements/e1': engagement,
   '/engagements/e1/scope': [],
   '/engagements/e1/members': [],
+  '/engagements/e1/runs': { items: [], pages: 1, total: 0 },
+  '/engagements/e1/assets': { items: [], pages: 1, total: 0, by_kind: {} },
+  '/engagements/e1/credentials': [],
   '/engagements/e1/findings': { findings: [finding('f1', 'First'), finding('f2', 'Second')], pages: 1, total: 2, by_severity: {}, by_status: { suggested: 2 } },
   '/findings/f1': finding('f1', 'First'),
   '/findings/f2': finding('f2', 'Second'),
@@ -69,6 +72,43 @@ it('hides pages that the role may not open', async () => {
   expect(await screen.findByText('Page not found')).toBeTruthy()
 })
 
+it('opens an engagement at the stage the work is in', async () => {
+  open('/e/e1')
+  expect(await screen.findByRole('heading', { name: 'Findings' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^To review/ }).getAttribute('aria-pressed')).toBe('true')
+  const stages = within(screen.getByRole('navigation', { name: 'Stages' }))
+  expect(stages.getByRole('link', { name: 'Review 3 new' }).getAttribute('aria-current')).toBe('page')
+  expect(await stages.findByRole('link', { name: 'Setup 3 to do' })).toBeTruthy()
+})
+
+it.each([
+  ['/e/e1/findings/f2?status=suggested', 'Second'],
+  ['/e/e1/assets', 'Targets'],
+  ['/e/e1/vault', 'Logins'],
+])('still opens the old address %s', async (path, heading) => {
+  open(path)
+  expect(await screen.findByRole('heading', { name: heading })).toBeTruthy()
+})
+
+it('shows what the scanner is doing on every page', async () => {
+  const run = {
+    id: 'r1', status: 'running', pipeline_config: { plugins: ['httpx', 'ffuf', 'nuclei'], params: {} },
+    checkpoint: {
+      completed_plugins: ['httpx', 'ffuf'], results: { httpx: { status: 'success' }, ffuf: { status: 'error' } },
+      current_plugin: 'nuclei', current_started_at: new Date(Date.now() - 4.5 * 60_000).toISOString(),
+    },
+  }
+  const before = answers['/engagements/e1/runs']
+  answers['/engagements/e1/runs'] = { items: [run], pages: 1, total: 1 }
+  try {
+    open('/e/e1/targets')
+    const status = await screen.findByRole('link', { name: 'nuclei running for 4 min, 2 of 3 tools done, 1 failed' })
+    expect(status.getAttribute('href')).toBe('/e/e1/scans/r1')
+  } finally {
+    answers['/engagements/e1/runs'] = before
+  }
+})
+
 it('says why a scan cannot start', async () => {
   open('/e/e1/scans')
   expect(await screen.findByText(/Add a target to the scope first/)).toBeTruthy()
@@ -76,7 +116,7 @@ it('says why a scan cannot start', async () => {
 })
 
 it('triages with the keyboard and moves on to the next finding', async () => {
-  open('/e/e1/findings/f1?status=suggested')
+  open('/e/e1/review/f1?status=suggested')
   await screen.findByRole('heading', { name: 'First' })
   await userEvent.keyboard('c')
   expect(await screen.findByRole('heading', { name: 'Second' })).toBeTruthy()
@@ -84,7 +124,7 @@ it('triages with the keyboard and moves on to the next finding', async () => {
 })
 
 it('does not triage while typing', async () => {
-  open('/e/e1/findings/f1?status=suggested')
+  open('/e/e1/review/f1?status=suggested')
   await screen.findByRole('heading', { name: 'First' })
   await userEvent.type(screen.getByRole('searchbox'), 'cof')
   await waitFor(() => expect(requests.filter(r => r.url === '/engagements/e1/findings').length).toBeGreaterThan(1))
@@ -92,7 +132,7 @@ it('does not triage while typing', async () => {
 })
 
 it('asks before deleting', async () => {
-  open('/e/e1/findings/f1')
+  open('/e/e1/review/f1')
   await userEvent.click(await screen.findByRole('button', { name: 'Delete finding' }))
   expect(within(screen.getByRole('dialog')).getByText(/cannot be undone/)).toBeTruthy()
   expect(requests.some(r => r.method === 'delete')).toBe(false)

@@ -1,29 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getEngagements, getMe, logout } from '../api'
+import { getMe, logout } from '../api'
 import { clearToken } from '../api/session'
 import { atLeast, ROLE_LABELS } from '../lib/access'
-import { Ic } from './Icon'
+import { day, daysLeft, plural } from '../lib/format'
+import { isActive, isClosed, setupTodo, useEngagements, useRuns, useScope } from '../lib/stages'
+import type { EngagementSummary, Run } from '../types'
 import { IconButton, Pending } from './ui'
 
-const Mark = () => (
-  <span className="brand-mark"><Ic name="shield" size={14} /></span>
-)
-
 export default function Shell() {
-  const [open, setOpen] = useState(false)
-  const location = useLocation()
   const navigate = useNavigate()
   const client = useQueryClient()
   const engagementId = useMatch('/e/:id/*')?.params.id
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const user = me.data
   const staff = !!user && atLeast(user, 'viewer')
-  const engagements = useQuery({ queryKey: ['engagements'], queryFn: getEngagements, enabled: staff })
-
-  useEffect(() => setOpen(false), [location.pathname])
-
+  const engagements = useEngagements(staff)
   if (!user) return <Pending query={me} />
 
   const signOut = async () => {
@@ -32,59 +25,103 @@ export default function Shell() {
     client.clear()
     navigate('/login', { replace: true })
   }
-
-  const links = engagementId && staff ? [
-    ['', 'Overview', 'dashboard'],
-    ['scans', 'Scans', 'activity'],
-    ['findings', 'Findings', 'bug'],
-    ['assets', 'Assets', 'globe'],
-    ['report', 'Report', 'report'],
-    ...(atLeast(user, 'tester') ? [['vault', 'Vault', 'key']] : []),
-  ] : []
+  const inside = staff && engagementId
+  const engagement = engagements.data?.find(e => e.id === engagementId)
 
   return (
     <div className="shell">
       <header className="topbar">
-        <Link to="/" className="brand"><Mark />Drift</Link>
-        <IconButton icon="grid" label="Menu" aria-expanded={open} onClick={() => setOpen(!open)} />
-      </header>
-      <aside className={open ? 'sidebar open' : 'sidebar'}>
-        <Link to="/" className="brand"><Mark />Drift</Link>
-        <nav className="nav" aria-label="Main">
-          <NavLink to="/" end><Ic name="folder" size={15} />{staff ? 'Engagements' : 'Reports'}</NavLink>
-          {atLeast(user, 'tester') && <NavLink to="/clients"><Ic name="book" size={15} />Clients</NavLink>}
-          {atLeast(user, 'admin') && <NavLink to="/users"><Ic name="users" size={15} />Users</NavLink>}
-          {atLeast(user, 'admin') && <NavLink to="/audit"><Ic name="shield" size={15} />Audit log</NavLink>}
-        </nav>
-        {links.length > 0 && (
+        <Link to="/" className="brand">Drift</Link>
+        {inside ? (
           <>
             <select
               className="input" aria-label="Engagement" value={engagementId}
               onChange={event => navigate(`/e/${event.target.value}`)}
             >
-              {!engagements.data?.some(e => e.id === engagementId) && <option value={engagementId}>…</option>}
+              {!engagement && <option value={engagementId}>…</option>}
               {engagements.data?.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
             </select>
-            <nav className="nav" aria-label="Engagement">
-              {links.map(([path, name, icon]) => (
-                <NavLink key={path} to={`/e/${engagementId}${path && `/${path}`}`} end={!path}>
-                  <Ic name={icon} size={15} />{name}
-                </NavLink>
-              ))}
-            </nav>
+            <Stages id={engagementId} engagement={engagement} />
           </>
-        )}
-        <div className="row" style={{ marginTop: 'auto', flexWrap: 'nowrap' }}>
-          <nav className="nav" aria-label="Account" style={{ flex: 1, minWidth: 0 }}>
-            <NavLink to="/account">
-              <Ic name="user" size={15} />
-              <span>{user.full_name || user.username}<br /><span className="muted small">{ROLE_LABELS[user.role]}</span></span>
-            </NavLink>
+        ) : (
+          <nav className="nav" aria-label="Main">
+            <NavLink to="/" end>{staff ? 'Engagements' : 'Reports'}</NavLink>
+            {atLeast(user, 'tester') && <NavLink to="/clients">Clients</NavLink>}
+            {atLeast(user, 'admin') && <NavLink to="/users">Users</NavLink>}
+            {atLeast(user, 'admin') && <NavLink to="/audit">Audit log</NavLink>}
           </nav>
+        )}
+        <div className="who">
+          <Link to="/account">{user.full_name || user.username}<span className="muted">, {ROLE_LABELS[user.role].toLowerCase()}</span></Link>
           <IconButton icon="logout" label="Sign out" onClick={signOut} />
         </div>
-      </aside>
+      </header>
       <main className="content"><Outlet context={{ user }} /></main>
+      {inside && <StatusLine id={engagementId} engagement={engagement} />}
     </div>
   )
+}
+
+/** The four stages of the work, and the reference pages behind them. */
+function Stages({ id, engagement: e }: { id: string; engagement?: EngagementSummary }) {
+  const scope = useScope(id)
+  const runs = useRuns(id)
+  const todo = e && scope.data && !isClosed(e) ? setupTodo(e, scope.data).length : undefined
+  const active = runs.data?.items.some(isActive)
+  const bar = useRef<HTMLDivElement>(null)
+  const { pathname } = useLocation()
+  // On a phone the current page may be outside the part of the bar that is in view
+  useEffect(() => {
+    const current = bar.current?.querySelector<HTMLElement>('[aria-current]')
+    if (bar.current && current) bar.current.scrollLeft = current.offsetLeft + current.offsetWidth - bar.current.clientWidth
+  }, [pathname, todo, active, e?.to_review])
+  const link = (path: string, name: string, note?: string) => (
+    <NavLink to={`/e/${id}/${path}`}>{name}{note && <>{' '}<span className="muted">{note}</span></>}</NavLink>
+  )
+  return (
+    <div className="stages" ref={bar}>
+      <nav className="nav" aria-label="Stages">
+        {link('setup', 'Setup', todo === undefined ? undefined : todo ? `${todo} to do` : 'ready')}
+        {link('scans', 'Scan', active ? 'running' : runs.data?.total ? String(runs.data.total) : undefined)}
+        {link(e?.to_review ? 'review?status=suggested' : 'review', 'Review', e?.to_review ? `${e.to_review} new` : undefined)}
+        {link('report', 'Report')}
+      </nav>
+      <nav className="nav apart" aria-label="Reference">{link('targets', 'Targets')}</nav>
+    </div>
+  )
+}
+
+function StatusLine({ id, engagement: e }: { id: string; engagement?: EngagementSummary }) {
+  const runs = useRuns(id)
+  if (!runs.data) return null
+  const active = runs.data.items.filter(isActive)
+  // The oldest one started first
+  const run = active.filter(r => r.status === 'running').at(-1) ?? active.at(-1)
+  return (
+    <footer className="statusline" aria-label="Scan status">
+      {run ? <Link className="link" to={`/e/${id}/scans/${run.id}`}>{progress(run)}</Link> : <span>No scan running</span>}
+      {active.length > 1 && <span>{plural(active.length - 1, 'more scan')}</span>}
+      {e?.max_requests_per_second && <span className="extra">At most {plural(e.max_requests_per_second, 'request')} a second</span>}
+      {e && <span className="right">{testingDays(e)}</span>}
+    </footer>
+  )
+}
+
+function testingDays(e: EngagementSummary) {
+  if (isClosed(e)) return 'Closed'
+  if (e.start_date && Date.parse(e.start_date) > Date.now()) return `Testing starts on ${day(e.start_date)}`
+  if (!e.end_date) return 'No end date set'
+  return daysLeft(e.end_date) < 0 ? `Testing ended on ${day(e.end_date)}` : `Testing allowed until ${day(e.end_date)}`
+}
+
+function progress(run: Run) {
+  if (run.status === 'pending') return 'A scan is waiting to start'
+  const { completed_plugins: done = [], current_plugin: tool, current_started_at: since, results = {} } = run.checkpoint ?? {}
+  const failed = Object.values(results).filter(r => r.status === 'error').length
+  const minutes = since ? Math.floor((Date.now() - Date.parse(since)) / 60_000) : 0
+  return [
+    `${tool ?? 'Scan'} running${minutes > 0 ? ` for ${minutes} min` : ''}`,
+    `${done.length} of ${plural(run.pipeline_config?.plugins.length ?? 0, 'tool')} done`,
+    ...(failed ? [`${failed} failed`] : []),
+  ].join(', ')
 }

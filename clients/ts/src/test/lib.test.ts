@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { atLeast, canManage } from '../lib/access'
 import { daysLeft, day, fromDateInput, toDateInput } from '../lib/format'
 import { parseScope } from '../lib/scope'
+import { currentStage, setupTodo } from '../lib/stages'
 import { paramsOf, toRunParams } from '../lib/tools'
 import { safeNext } from '../screens/Login'
-import type { Engagement, Module, User } from '../types'
+import type { Engagement, EngagementSummary, Module, ScopeItem, User } from '../types'
 
 describe('dates', () => {
   it('shows the stored day west of London too', () => {
@@ -42,6 +43,27 @@ it('sends tool settings as the API expects them', () => {
 it('follows only links into this app after sign-in', () => {
   expect(safeNext('/e/1/findings?status=open')).toBe('/e/1/findings?status=open')
   for (const bad of ['https://evil.example', '//evil.example', '/\\evil.example', null]) expect(safeNext(bad)).toBe('/')
+})
+
+describe('stages', () => {
+  const stage = (e: Partial<EngagementSummary>, scans: number) =>
+    currentStage({ status: 'active', to_review: 0, active_runs: 0, ...e } as EngagementSummary, scans)
+  it('opens where the work is', () => {
+    expect(stage({}, 0)).toBe('setup')
+    expect(stage({ active_runs: 1 }, 1)).toBe('scans')
+    expect(stage({ active_runs: 1, to_review: 2 }, 1)).toBe('review')
+    expect(stage({ to_review: 2 }, 0)).toBe('review') // imported results
+    expect(stage({}, 3)).toBe('report')
+    expect(stage({ status: 'archived', to_review: 2 }, 0)).toBe('report')
+  })
+  it('lists what setup still needs', () => {
+    const ready = { authorization_filename: 'a.pdf', authorization_confirmed: true, end_date: '2999-01-01T00:00:00Z' } as Engagement
+    const target = { is_excluded: false } as ScopeItem
+    expect(setupTodo(ready, [target])).toEqual([])
+    expect(setupTodo(ready, [{ is_excluded: true } as ScopeItem])).toEqual([expect.stringContaining('target')])
+    expect(setupTodo({ ...ready, authorization_confirmed: false }, [target])).toEqual([expect.stringContaining('lead')])
+    expect(setupTodo({ ...ready, authorization_expires_at: '2020-01-01T00:00:00Z' }, [target])).toEqual([expect.stringContaining('expired')])
+  })
 })
 
 it('knows who may manage an engagement', () => {

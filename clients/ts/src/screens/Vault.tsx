@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { addCredential, deleteCredential, getCredentials, revealCredential } from '../api'
 import { Button, ConfirmButton, Empty, ErrorNotice, Field, FormDialog, Input, Pending, Textarea, useAction } from '../components/ui'
+import SetupTabs from '../components/SetupTabs'
 import { atLeast } from '../lib/access'
 import { useEngagement } from '../lib/context'
 import { moment } from '../lib/format'
+import { isClosed } from '../lib/stages'
 import type { Credential } from '../types'
 
 const SHOWN_MS = 30_000
@@ -14,16 +16,16 @@ export default function Vault() {
   const allowed = atLeast(user, 'tester')
   const [adding, setAdding] = useState(false)
   const list = useQuery({ queryKey: ['credentials', e.id], queryFn: () => getCredentials(e.id), enabled: allowed })
-  if (!allowed) return <Empty icon="lock" title="Only testers can open the vault" />
-  const closed = e.status === 'completed' || e.status === 'archived'
+  if (!allowed) return <Empty icon="lock" title="Only testers can see the logins" />
   return (
-    <div className="page">
-      <div className="head">
+    <div className="page stack">
+      <SetupTabs />
+      <div className="head" style={{ marginBottom: 0 }}>
         <div>
-          <h1>Vault</h1>
-          <p className="muted">Logins for the systems under test. They are deleted when the engagement is completed or archived.</p>
+          <h1>Logins</h1>
+          <p className="muted">For the systems under test. They are stored encrypted, and deleted when the engagement is completed or archived.</p>
         </div>
-        {!closed && <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>Add login</Button>}
+        {!isClosed(e) && <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>Add login</Button>}
       </div>
       <Pending query={list}>
         {list.data?.length === 0 ? <Empty icon="key" title="No logins stored" /> : (

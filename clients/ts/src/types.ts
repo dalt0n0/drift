@@ -38,6 +38,8 @@ export interface StepResult {
   status: 'success' | 'error' | 'skipped'
   error?: string
   duration_seconds?: number
+  started_at?: string // scans before these were recorded have none
+  finished_at?: string
   artifacts?: string[]
 }
 export type Run = Omit<Schemas['RunResponse'], 'pipeline_config' | 'checkpoint'> & {
@@ -50,6 +52,7 @@ export type Run = Omit<Schemas['RunResponse'], 'pipeline_config' | 'checkpoint'>
   checkpoint: {
     completed_plugins: string[]
     current_plugin: string | null
+    current_started_at?: string | null
     results?: Record<string, StepResult>
   } | null
 }

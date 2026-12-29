@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom'
+import { generatePath, Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getEngagement } from './api'
 import { getToken } from './api/session'
@@ -7,6 +7,7 @@ import Shell from './components/Shell'
 import { Empty, Pending } from './components/ui'
 import { atLeast } from './lib/access'
 import { useUser } from './lib/context'
+import { currentStage, useEngagements, useRuns } from './lib/stages'
 import Account from './screens/Account'
 import Assets from './screens/Assets'
 import Audit from './screens/Audit'
@@ -45,6 +46,25 @@ function InEngagement() {
   return <Outlet key={id} context={{ user, engagement: engagement.data }} />
 }
 
+/** Opens the stage that the work is in. */
+function Start() {
+  const { id = '' } = useParams()
+  const engagements = useEngagements()
+  const runs = useRuns(id)
+  if (!engagements.data) return <Pending query={engagements} />
+  if (!runs.data) return <Pending query={runs} />
+  const engagement = engagements.data.find(e => e.id === id)
+  const stage = engagement ? currentStage(engagement, runs.data.total) : 'setup'
+  return <Navigate to={stage === 'review' ? 'review?status=suggested' : stage} replace />
+}
+
+/** Keeps links from before the stages working. */
+function Moved({ to }: { to: string }) {
+  const params = useParams()
+  const { search } = useLocation()
+  return <Navigate to={generatePath(to, params) + search} replace />
+}
+
 export default function App() {
   return (
     <Routes>
@@ -60,13 +80,17 @@ export default function App() {
         </Route>
         <Route element={<Only role="viewer" />}>
           <Route path="e/:id" element={<InEngagement />}>
-            <Route index element={<Overview />} />
+            <Route index element={<Start />} />
+            <Route path="setup" element={<Overview />} />
+            <Route path="setup/logins" element={<Vault />} />
             <Route path="scans" element={<Scans />} />
             <Route path="scans/:runId" element={<Scan />} />
-            <Route path="findings/:findingId?" element={<Findings />} />
-            <Route path="assets" element={<Assets />} />
+            <Route path="review/:findingId?" element={<Findings />} />
+            <Route path="targets" element={<Assets />} />
             <Route path="report" element={<Report />} />
-            <Route path="vault" element={<Vault />} />
+            <Route path="findings/:findingId?" element={<Moved to="/e/:id/review/:findingId?" />} />
+            <Route path="assets" element={<Moved to="/e/:id/targets" />} />
+            <Route path="vault" element={<Moved to="/e/:id/setup/logins" />} />
           </Route>
         </Route>
         <Route path="*" element={<Missing />} />
