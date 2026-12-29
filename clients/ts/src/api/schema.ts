@@ -706,7 +706,7 @@ export interface paths {
         };
         /**
          * List Engagement Runs
-         * @description List all runs for an engagement.
+         * @description List the runs of an engagement, newest first.
          */
         get: operations["list_engagement_runs_api_engagements__engagement_id__runs_get"];
         put?: never;
@@ -3960,6 +3960,8 @@ export interface operations {
             query?: {
                 page?: number;
                 page_size?: number;
+                /** @description Only runs that are waiting or running */
+                active?: boolean;
             };
             header?: never;
             path: {

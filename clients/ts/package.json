@@ -13,8 +13,8 @@
     "types": "openapi-typescript openapi.json -o src/api/schema.ts"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^6.0.0",
-    "@fontsource-variable/jetbrains-mono": "^6.0.0",
+    "@fontsource-variable/ibm-plex-sans": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
     "@tanstack/react-query": "^5.51.21",
     "axios": "^1.7.4",
     "react": "^18.3.1",

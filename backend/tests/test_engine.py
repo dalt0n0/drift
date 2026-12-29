@@ -259,6 +259,35 @@ async def test_failed_step_is_reported_and_resume_repeats_only_that(client, db, 
     assert [cmd[0] for cmd, _ in calls] == ["httpx"]
 
 
+async def test_every_step_records_when_it_ran(db, engagement, tools, monkeypatch):
+    outputs, _ = tools
+    outputs["httpx"] = ToolResult(exit_code=1, stdout="", stderr="no route")
+    seen = []
+    run_step = run_executor._run_step
+
+    async def watch(run, step, *args):
+        await db.refresh(run_row)
+        seen.append((step, run_row.checkpoint["current_started_at"]))
+        return await run_step(run, step, *args)
+
+    monkeypatch.setattr(run_executor, "_run_step", watch)
+    run_row = await _queue(db, engagement, ["subfinder", "httpx"])
+    before = datetime.now(UTC)
+    assert await run_next()
+    await db.refresh(run_row)
+
+    times = []
+    for step, started_while_running in seen:
+        result = run_row.checkpoint["results"][step]  # failed steps too
+        assert result["started_at"] == started_while_running
+        times += [result["started_at"], result["finished_at"]]
+    assert [step for step, _ in seen] == ["subfinder", "httpx"]
+    parsed = [datetime.fromisoformat(t) for t in times]
+    assert parsed == sorted(parsed)
+    assert before <= parsed[0] and parsed[-1] <= datetime.now(UTC)
+    assert run_row.checkpoint["current_started_at"] is None
+
+
 async def test_cancel_stops_a_working_tool(db, engagement, monkeypatch, commands):
     started, stopped = asyncio.Event(), asyncio.Event()
 

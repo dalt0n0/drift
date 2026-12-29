@@ -85,6 +85,9 @@ export const checkRun = (id: string, body: Partial<RunRequest>) =>
 export const createRun = (id: string, body: Partial<RunRequest>) => api.post<Run>(`${e(id)}/runs`, body).then(data)
 export const getRuns = (id: string, page: number) =>
   api.get<Page<Run>>(`${e(id)}/runs`, { params: { page } }).then(data)
+/** A continued scan keeps its place in the history, so it may be far from the first page there. */
+export const getActiveRuns = (id: string) =>
+  api.get<Page<Run>>(`${e(id)}/runs`, { params: { active: true, page_size: 100 } }).then(data)
 export const getRun = (runId: string) => api.get<Run>(`/runs/${runId}`).then(data)
 export const cancelRun = (runId: string) => api.post<Run>(`/runs/${runId}/cancel`).then(data)
 export const resumeRun = (runId: string) => api.post<Run>(`/runs/${runId}/resume`).then(data)

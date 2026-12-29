@@ -3,13 +3,15 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   addMember, addScope, confirmAuthorization, deleteEngagement, deleteScopeItem, download, getMembers,
-  getScope, getUsers, removeMember, updateEngagement, uploadLetter,
+  getUsers, removeMember, updateEngagement, uploadLetter,
 } from '../api'
 import {
   Button, Check, ConfirmButton, ErrorNotice, Field, FormDialog, IconButton, Input, Notice, Pending, Pill, Select, Textarea, useAction,
 } from '../components/ui'
+import SetupTabs from '../components/SetupTabs'
 import { atLeast, canManage, ROLE_LABELS } from '../lib/access'
 import { useEngagement } from '../lib/context'
+import { isClosed, setupTodo, useScope } from '../lib/stages'
 import { day, daysLeft, fromDateInput, label, moment, plural, toDateInput } from '../lib/format'
 import { parseScope } from '../lib/scope'
 import type { Engagement, EngagementStatus } from '../types'
@@ -23,32 +25,27 @@ export default function Overview() {
   const manage = canManage(user, e)
   const [editing, setEditing] = useState(false)
   const [next, setNext] = useState<EngagementStatus | null>(null)
-  const scope = useQuery({ queryKey: ['scope', e.id], queryFn: () => getScope(e.id) })
+  const scope = useScope(e.id)
   const setStatus = useAction((status: EngagementStatus) => updateEngagement(e.id, { status }), ['engagement', e.id], ['engagements'], ['credentials', e.id])
   const remove = useAction(() => deleteEngagement(e.id), ['engagements'])
 
-  const todo = [
-    scope.data && !scope.data.some(s => !s.is_excluded) && 'Add at least one target to the scope.',
-    !e.authorization_filename && 'Upload the signed authorization letter. Without it, only passive tools can run.',
-    e.authorization_filename && !e.authorization_confirmed && 'A lead has to confirm the authorization letter.',
-    e.authorization_expires_at && daysLeft(e.authorization_expires_at) < 0 && 'The authorization letter has expired. Upload a new one.',
-    !e.end_date && 'Set the dates that testing is allowed on.',
-  ].filter(Boolean)
+  const todo = scope.data ? setupTodo(e, scope.data) : []
 
   return (
     <div className="page stack">
+      <SetupTabs />
       <div className="head" style={{ marginBottom: 0 }}>
         <div><h1>{e.title}</h1><p className="muted">{e.client_name}</p></div>
         {manage
-          ? <div style={{ width: 130 }}><Select aria-label="Status" value={e.status} options={STATUSES} onChange={s => (closes(s) && !closes(e.status) ? setNext(s) : setStatus.mutate(s))} /></div>
+          ? <div style={{ width: 130 }}><Select aria-label="Status" value={e.status} options={STATUSES} onChange={s => (closes(s) && !isClosed(e) ? setNext(s) : setStatus.mutate(s))} /></div>
           : <Pill>{label(e.status)}</Pill>}
         {manage && <Button icon="edit" onClick={() => setEditing(true)}>Edit</Button>}
       </div>
       <ErrorNotice error={setStatus.error} />
-      {todo.length > 0 && !closes(e.status) && (
+      {todo.length > 0 && !isClosed(e) && (
         <Notice tone="medium">
           <strong>Before testing</strong>
-          <ul>{todo.map(item => <li key={String(item)}>• {item}</li>)}</ul>
+          <ul>{todo.map(item => <li key={item}>{item}</li>)}</ul>
         </Notice>
       )}
       <div className="grid">
@@ -150,7 +147,7 @@ function Authorization({ engagement: e }: { engagement: Engagement }) {
         {canManage(user, e) && <Button size="sm" icon="upload" onClick={() => setUploading(true)}>{e.authorization_filename ? 'Replace letter' : 'Upload letter'}</Button>}
         {e.authorization_filename && atLeast(user, 'tester') && <Button size="sm" icon="download" disabled={letter.isPending} onClick={() => letter.mutate(undefined)}>Open letter</Button>}
         {e.authorization_filename && !e.authorization_confirmed && atLeast(user, 'lead') && (
-          <ConfirmButton title="Confirm authorization" action="Confirm" icon="check" onConfirm={() => confirm.mutateAsync(undefined)}
+          <ConfirmButton title="Confirm authorization" action="Confirm" icon="check" decision onConfirm={() => confirm.mutateAsync(undefined)}
             body={<>You confirm that you have read <strong>{e.authorization_filename}</strong>, that {e.authorization_signatory} may sign for the client, and that it covers the scope. Your name is recorded.</>}
           >Confirm</ConfirmButton>
         )}
@@ -214,7 +211,7 @@ function Members({ engagement: e }: { engagement: Engagement }) {
   )
 }
 
-function Scope({ engagement: e, query }: { engagement: Engagement; query: ReturnType<typeof useQuery<Awaited<ReturnType<typeof getScope>>>> }) {
+function Scope({ engagement: e, query }: { engagement: Engagement; query: ReturnType<typeof useScope> }) {
   const { user } = useEngagement()
   const edit = atLeast(user, 'tester')
   const [text, setText] = useState('')
@@ -260,7 +257,7 @@ function Scope({ engagement: e, query }: { engagement: Engagement; query: Return
           {parsed.length > 0 && (
             <div className="row">
               <Button type="submit" variant="primary" size="sm" disabled={add.isPending}>Add {plural(parsed.length, 'target')}</Button>
-              {parsed.slice(0, 8).map(p => <Pill key={`${p.is_excluded}${p.value}`} tone={p.is_excluded ? 'critical' : undefined}>{p.is_excluded && 'Never: '}{p.value} · {p.type}</Pill>)}
+              {parsed.slice(0, 8).map(p => <Pill key={`${p.is_excluded}${p.value}`} tone={p.is_excluded ? 'critical' : undefined}>{p.is_excluded && 'Never: '}{p.value} ({label(p.type).toLowerCase()})</Pill>)}
             </div>
           )}
         </form>

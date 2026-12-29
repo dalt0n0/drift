@@ -39,7 +39,7 @@ test('from a new engagement to the report the client downloads', async ({ browse
   const address = tester.url()
 
   await test.step('intrusive tools wait for a lead', async () => {
-    await tester.getByRole('link', { name: 'Scans' }).click()
+    await tester.getByRole('link', { name: /^Scan/ }).click()
     await tester.getByRole('button', { name: 'New scan' }).click()
     await tester.getByLabel('Target').fill('example.com')
     await tester.getByLabel(/Check web applications/).check()
@@ -112,7 +112,7 @@ test('the vault, the audit log and signing out', async ({ browser }) => {
   await admin.getByLabel('Title', { exact: true }).fill('Internal test')
   await admin.getByLabel('Client', { exact: true }).fill('Globex')
   await admin.getByRole('button', { name: 'Create' }).click()
-  await admin.getByRole('link', { name: 'Vault' }).click()
+  await admin.getByRole('link', { name: 'Logins' }).click()
   await admin.getByRole('button', { name: 'Add login' }).click()
   await admin.getByLabel('Name', { exact: true }).fill('Domain user')
   await admin.getByLabel('Username').fill('jane')
@@ -121,6 +121,7 @@ test('the vault, the audit log and signing out', async ({ browser }) => {
   await admin.getByRole('button', { name: 'Show' }).click()
   await expect(admin.getByText('hunter2-hunter2')).toBeVisible()
 
+  await admin.getByRole('link', { name: 'Drift' }).click()
   await admin.getByRole('link', { name: 'Audit log' }).click()
   await expect(admin.getByRole('cell', { name: 'credential.reveal' })).toBeVisible()
   await admin.getByRole('button', { name: 'Check integrity' }).click()
@@ -136,15 +137,18 @@ test('fits a phone', async ({ browser }) => {
   const page = await signIn(browser, 'ada')
   await page.getByRole('link', { name: TITLE }).click()
   await page.setViewportSize({ width: 375, height: 800 })
-  const base = page.url()
-  for (const path of ['', '/scans', '/findings', '/assets', '/report', '/vault']) {
+  await expect(page).toHaveURL(/\/(setup|scans|review|report)$/) // the stage the work is in
+  const base = page.url().replace(/\/\w+$/, '')
+  for (const path of ['/setup', '/setup/logins', '/scans', '/review', '/targets', '/report']) {
     await page.goto(base + path)
     await expect(page.getByRole('heading').first()).toBeVisible()
     await expect(page.locator('.spinner')).toHaveCount(0)
-    const wider = await page.evaluate(() => document.querySelector('.content')!.scrollWidth - document.querySelector('.content')!.clientWidth)
+    const wider = await page.evaluate(() => Math.max(...['.shell', '.topbar', '.content', '.statusline'].map(part => {
+      const element = document.querySelector(part)!
+      return element.scrollWidth - element.clientWidth
+    })))
     expect(wider, path).toBeLessThanOrEqual(0)
   }
-  await page.getByRole('button', { name: 'Menu' }).click()
-  await page.getByRole('link', { name: 'Scans' }).click()
+  await page.getByRole('link', { name: /^Scan/ }).click()
   await expect(page.getByRole('heading', { name: 'Scans' })).toBeVisible()
 })

@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { login } from '../api'
 import { errorTitle } from '../api/errors'
 import { setToken } from '../api/session'
-import { Ic } from '../components/Icon'
 import { Button, ErrorNotice, Field, Input, Notice } from '../components/ui'
 
 /** Only paths inside this app, so that a link cannot send someone elsewhere after sign-in. */
@@ -34,7 +33,7 @@ export default function Login() {
   return (
     <main className="auth">
       <div className="stack">
-        <div className="row"><span className="brand-mark"><Ic name="shield" size={14} /></span><h1>Sign in to Drift</h1></div>
+        <h1>Sign in to Drift</h1>
         {search.get('changed') && <Notice tone="ok">Password changed. Sign in with the new one.</Notice>}
         <form className="card stack" onSubmit={submit}>
           {needsCode ? (

@@ -34,6 +34,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - `python -m app.cli verify-audit`, `check-tools` and `openapi`
 
 ### Changed
+- New look and layout. Each engagement has four stages (Setup, Scan, Review, Report) and opens at the one the work is in; a line at the bottom shows the running scan. Findings, assets and the vault are now called Review, Targets and Logins, and old links still work
+- Scans record when each tool started and finished
 - **Action needed:** authorization has to be confirmed again for every engagement, because earlier confirmations have no letter
 - **Action needed:** add viewers, testers and clients to the engagements they work on. They no longer see all of them
 - **Action needed:** remove the `CELERY_*` settings and start the new `worker` service

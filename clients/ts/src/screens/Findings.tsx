@@ -64,7 +64,7 @@ export default function Findings() {
   })
   const items = list.data?.findings ?? []
   const count = (name: string) => VIEWS[name].status?.reduce((sum, s) => sum + (list.data?.by_status[s] ?? 0), 0)
-  const path = (id: string) => `/e/${e.id}/findings/${id}?${search}`
+  const path = (id: string) => `/e/${e.id}/review/${id}?${search}`
 
   const index = items.findIndex(f => f.id === findingId)
   const go = (step: number) => {
@@ -147,10 +147,10 @@ export default function Findings() {
       </section>
       <section className="split-detail" aria-label="Finding">
         {findingId
-          ? <Detail key={findingId} id={findingId} back={`/e/${e.id}/findings?${search}`} onDecide={decide} error={triage.error} />
+          ? <Detail key={findingId} id={findingId} back={`/e/${e.id}/review?${search}`} onDecide={decide} error={triage.error} />
           : <Empty icon="bug" title="Select a finding" />}
       </section>
-      {adding && <EditFinding engagement={e} onClose={() => setAdding(false)} onSaved={f => navigate(`/e/${e.id}/findings/${f.id}`)} />}
+      {adding && <EditFinding engagement={e} onClose={() => setAdding(false)} onSaved={f => navigate(`/e/${e.id}/review/${f.id}`)} />}
     </div>
   )
 }

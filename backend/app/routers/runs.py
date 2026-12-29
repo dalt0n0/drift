@@ -17,7 +17,7 @@ from app.core.access import get_run as load_run
 from app.core.deps import DB, CurrentUser
 from app.core.limits import RUN_LIMIT, limiter
 from app.core.permissions import Role, require_role
-from app.models.run import EngagementRun, RunEvent
+from app.models.run import EngagementRun, RunEvent, RunStatus
 from app.plugins.base import artifact_prefix
 from app.plugins.manifest import PluginNotFoundError
 from app.schemas.engagement import (
@@ -120,8 +120,9 @@ async def list_engagement_runs(
     db: DB,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
+    active: bool = Query(default=False, description="Only runs that are waiting or running"),
 ):
-    """List all runs for an engagement."""
+    """List the runs of an engagement, newest first."""
     require_role(current_user.role, Role.viewer)
     await get_engagement(db, current_user, engagement_id)
 
@@ -129,6 +130,9 @@ async def list_engagement_runs(
     count_query = select(func.count(EngagementRun.id)).where(
         EngagementRun.engagement_id == engagement_id
     )
+    if active:
+        is_active = EngagementRun.status.in_([RunStatus.pending.value, RunStatus.running.value])
+        query, count_query = query.where(is_active), count_query.where(is_active)
 
     total_result = await db.execute(count_query)
     total = total_result.scalar_one()

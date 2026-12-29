@@ -7,6 +7,7 @@ import { atLeast } from '../lib/access'
 import { useEngagement } from '../lib/context'
 import { moment } from '../lib/format'
 import { useRunStream } from '../lib/runStream'
+import { isActive } from '../lib/stages'
 import type { Run, StepResult } from '../types'
 import { runTitle } from './Scans'
 
@@ -29,7 +30,7 @@ function Details({ run }: { run: Run }) {
   const fetchFile = useAction((name: string) => download(`/runs/${run.id}/artifacts/${name}`))
 
   const tester = atLeast(user, 'tester')
-  const active = run.status === 'pending' || run.status === 'running'
+  const active = isActive(run)
   const steps = run.pipeline_config?.plugins ?? []
   const results = run.checkpoint?.results ?? {}
   const lines = step ? events.filter(line => line.step === step) : events
@@ -49,7 +50,7 @@ function Details({ run }: { run: Run }) {
         {tester && (run.status === 'failed' || run.status === 'cancelled') && <Button icon="play" disabled={resume.isPending} onClick={() => resume.mutate(undefined)}>Continue</Button>}
         {tester && !active && <Button icon="refresh" disabled={retry.isPending} onClick={() => retry.mutate(undefined, { onSuccess: next => navigate(`/e/${e.id}/scans/${next.id}`) })}>Run again</Button>}
         {tester && !active && (
-          <ConfirmButton title="Delete scan" action="Delete" onConfirm={async () => { await remove.mutateAsync(undefined); navigate(`/e/${e.id}/scans`) }} body="This deletes the scan's output and files. Its findings and assets stay. It cannot be undone." />
+          <ConfirmButton title="Delete scan" action="Delete" onConfirm={async () => { await remove.mutateAsync(undefined); navigate(`/e/${e.id}/scans`) }} body="This deletes the scan's output and files. Its findings and targets stay. It cannot be undone." />
         )}
       </div>
       <ErrorNotice error={cancel.error ?? resume.error ?? retry.error ?? fetchFile.error} />
@@ -57,8 +58,8 @@ function Details({ run }: { run: Run }) {
       {!connected && <div role="status"><Notice tone="medium">Connection lost. Trying again…</Notice></div>}
       {!active && atLeast(user, 'viewer') && (
         <p className="row small">
-          <Link className="link" to={`/e/${e.id}/findings?status=suggested`}>Review findings</Link>
-          <Link className="link" to={`/e/${e.id}/assets`}>See assets</Link>
+          <Link className="link" to={`/e/${e.id}/review?status=suggested`}>Review findings</Link>
+          <Link className="link" to={`/e/${e.id}/targets`}>See targets</Link>
         </p>
       )}
       <div className="card flush table-wrap">

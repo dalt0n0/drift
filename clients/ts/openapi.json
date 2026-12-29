@@ -6150,7 +6150,7 @@
     },
     "/api/engagements/{engagement_id}/runs": {
       "get": {
-        "description": "List all runs for an engagement.",
+        "description": "List the runs of an engagement, newest first.",
         "operationId": "list_engagement_runs_api_engagements__engagement_id__runs_get",
         "parameters": [
           {
@@ -6184,6 +6184,18 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only runs that are waiting or running",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only runs that are waiting or running",
+              "title": "Active",
+              "type": "boolean"
             }
           }
         ],

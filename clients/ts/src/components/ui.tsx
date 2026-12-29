@@ -93,7 +93,7 @@ export function Pill({ tone, children }: { tone?: Tone; children: ReactNode }) {
 export const SeverityPill = ({ severity }: { severity: Severity }) => <Pill tone={severity}>{label(severity)}</Pill>
 
 const FINDING_TONES: Partial<Record<FindingStatus, Tone>> = {
-  suggested: 'medium', open: 'high', confirmed: 'critical', remediated: 'ok',
+  suggested: 'accent', remediated: 'ok', // the other strong colours mean severity
 }
 export const FindingStatusPill = ({ status }: { status: FindingStatus }) =>
   <Pill tone={FINDING_TONES[status]}>{status === 'suggested' ? 'To review' : label(status)}</Pill>
@@ -193,18 +193,18 @@ export function FormDialog({ title, submit, onClose, onSubmit, danger, disabled,
   )
 }
 
-/** A button that asks before doing something that cannot be undone. */
-export function ConfirmButton({ title, body, action, onConfirm, icon, size = 'sm', children }: {
-  title: string; body: ReactNode; action: string; onConfirm: () => Promise<unknown>; icon?: string; size?: 'sm'; children?: ReactNode
+/** A button that asks first: before deleting something, or before a decision that is recorded. */
+export function ConfirmButton({ title, body, action, onConfirm, icon, decision, size = 'sm', children }: {
+  title: string; body: ReactNode; action: string; onConfirm: () => Promise<unknown>; icon?: string; decision?: boolean; size?: 'sm'; children?: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return (
     <>
       {children
-        ? <Button variant="danger" size={size} icon={icon} onClick={() => setOpen(true)}>{children}</Button>
+        ? <Button variant={decision ? 'primary' : 'danger'} size={size} icon={icon} onClick={() => setOpen(true)}>{children}</Button>
         : <IconButton icon={icon ?? 'trash'} label={title} onClick={() => setOpen(true)} />}
       {open && (
-        <FormDialog title={title} submit={action} danger onClose={() => setOpen(false)} onSubmit={onConfirm}>
+        <FormDialog title={title} submit={action} danger={!decision} onClose={() => setOpen(false)} onSubmit={onConfirm}>
           <div>{body}</div>
         </FormDialog>
       )}

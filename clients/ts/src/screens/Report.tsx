@@ -66,7 +66,7 @@ function Editor({ report }: { report: ReportDraft }) {
   const versions = { '': 'Draft', ...Object.fromEntries(report.versions.map(v => [v.version, `Version ${v.version}`])) } as Record<string, string>
 
   return (
-    <div className="page stack">
+    <div className="page narrow stack">
       <div className="head" style={{ marginBottom: 0 }}>
         <h1>Report</h1>
         {tester && (
@@ -76,7 +76,7 @@ function Editor({ report }: { report: ReportDraft }) {
           </>
         )}
         {atLeast(user, 'lead') && (
-          <ConfirmButton title="Approve report" action="Approve" icon="check" onConfirm={async () => { if (dirty || !base) await save.mutateAsync(undefined); await sign.mutateAsync(undefined) }}
+          <ConfirmButton title="Approve report" action="Approve" icon="check" decision onConfirm={async () => { if (dirty || !base) await save.mutateAsync(undefined); await sign.mutateAsync(undefined) }}
             body={<>
               <p>This freezes the text, the scope and {plural(report.findings, 'finding')} as version {(report.versions[0]?.version ?? 0) + 1}, with your name. Clients who are on this engagement can download it at once, and it cannot be changed or withdrawn.</p>
               {report.to_review > 0 && <p style={{ marginTop: 10 }}><strong>{plural(report.to_review, 'suggested finding')} not reviewed yet will be missing.</strong></p>}
@@ -85,7 +85,7 @@ function Editor({ report }: { report: ReportDraft }) {
         )}
       </div>
       <Notice tone={report.to_review ? 'medium' : undefined}>
-        The report includes {plural(report.findings, 'finding')}. {report.to_review > 0 && <Link className="link" to={`/e/${e.id}/findings?status=suggested`}>{report.to_review} more to review</Link>}
+        The report includes {plural(report.findings, 'finding')}. {report.to_review > 0 && <Link className="link" to={`/e/${e.id}/review?status=suggested`}>{report.to_review} more to review</Link>}
       </Notice>
       <ErrorNotice error={save.error ?? show.error ?? get.error} />
       <section className="card stack">

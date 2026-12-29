@@ -236,7 +236,9 @@ async def _execute(claim: Claim, log: RunLog) -> None:
     for step in steps:
         if step in checkpoint["completed_plugins"]:
             continue
+        started = datetime.now(UTC).isoformat()
         checkpoint["current_plugin"] = step
+        checkpoint["current_started_at"] = started
         await _update(claim, checkpoint=checkpoint)
 
         try:
@@ -255,9 +257,11 @@ async def _execute(claim: Claim, log: RunLog) -> None:
             )
         else:
             log.add("error", f"{result['status'].capitalize()}: {message}", step)
+        result |= {"started_at": started, "finished_at": datetime.now(UTC).isoformat()}
         checkpoint["results"][step] = results.clean(result)
         checkpoint["completed_plugins"].append(step)
         checkpoint["current_plugin"] = None
+        checkpoint["current_started_at"] = None
         await _update(claim, checkpoint=checkpoint)
 
     failed = [
