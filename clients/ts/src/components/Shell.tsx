@@ -5,7 +5,7 @@ import { getMe, logout } from '../api'
 import { clearToken } from '../api/session'
 import { atLeast, ROLE_LABELS } from '../lib/access'
 import { day, daysLeft, plural } from '../lib/format'
-import { isActive, isClosed, setupTodo, useEngagements, useRuns, useScope } from '../lib/stages'
+import { isClosed, setupTodo, useActiveRuns, useEngagements, useRuns, useScope } from '../lib/stages'
 import type { EngagementSummary, Run } from '../types'
 import { IconButton, Pending } from './ui'
 
@@ -67,7 +67,7 @@ function Stages({ id, engagement: e }: { id: string; engagement?: EngagementSumm
   const scope = useScope(id)
   const runs = useRuns(id)
   const todo = e && scope.data && !isClosed(e) ? setupTodo(e, scope.data).length : undefined
-  const active = runs.data?.items.some(isActive)
+  const active = !!useActiveRuns(id).data?.total
   const bar = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
   // On a phone the current page may be outside the part of the bar that is in view
@@ -92,15 +92,15 @@ function Stages({ id, engagement: e }: { id: string; engagement?: EngagementSumm
 }
 
 function StatusLine({ id, engagement: e }: { id: string; engagement?: EngagementSummary }) {
-  const runs = useRuns(id)
-  if (!runs.data) return null
-  const active = runs.data.items.filter(isActive)
+  const active = useActiveRuns(id)
+  if (!active.data) return null
+  const { items, total } = active.data
   // The oldest one started first
-  const run = active.filter(r => r.status === 'running').at(-1) ?? active.at(-1)
+  const run = items.filter(r => r.status === 'running').at(-1) ?? items.at(-1)
   return (
     <footer className="statusline" aria-label="Scan status">
       {run ? <Link className="link" to={`/e/${id}/scans/${run.id}`}>{progress(run)}</Link> : <span>No scan running</span>}
-      {active.length > 1 && <span>{plural(active.length - 1, 'more scan')}</span>}
+      {total > 1 && <span>{plural(total - 1, 'more scan')}</span>}
       {e?.max_requests_per_second && <span className="extra">At most {plural(e.max_requests_per_second, 'request')} a second</span>}
       {e && <span className="right">{testingDays(e)}</span>}
     </footer>

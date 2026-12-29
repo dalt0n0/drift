@@ -490,6 +490,8 @@ async def test_run_endpoints(api):
 
     resp = await api.post(f"/api/runs/{run['id']}/cancel")
     assert (resp.status_code, resp.json()["status"]) == (200, "cancelled")
+    active = (await api.get(f"{api.engagement_url}/runs?active=true")).json()
+    assert (active["total"], [r["status"] for r in active["items"]]) == (1, ["pending"])
     assert (await api.post(f"/api/runs/{run['id']}/cancel")).status_code == 400
     resp = await api.post(f"/api/runs/{run['id']}/resume")
     assert (resp.status_code, resp.json()["status"]) == (200, "pending")

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { getEngagements, getRuns, getScope } from '../api'
+import { getActiveRuns, getEngagements, getRuns, getScope } from '../api'
 import type { Engagement, EngagementSummary, Run, ScopeItem } from '../types'
 import { daysLeft } from './format'
 
@@ -37,4 +37,9 @@ export const useScope = (id: string, enabled = true) =>
 export const useRuns = (id: string, page = 1, enabled = true) => useQuery({
   queryKey: ['runs', id, page], queryFn: () => getRuns(id, page), enabled,
   refetchInterval: query => (query.state.data?.items.some(isActive) ? 4000 : false),
+})
+
+export const useActiveRuns = (id: string) => useQuery({
+  queryKey: ['runs', id, 'active'], queryFn: () => getActiveRuns(id),
+  refetchInterval: query => (query.state.data?.total ? 4000 : false),
 })

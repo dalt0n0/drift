@@ -24,6 +24,7 @@ const answers: Record<string, unknown> = {
   '/engagements/e1/scope': [],
   '/engagements/e1/members': [],
   '/engagements/e1/runs': { items: [], pages: 1, total: 0 },
+  '/engagements/e1/runs?active': { items: [], pages: 1, total: 0 },
   '/engagements/e1/assets': { items: [], pages: 1, total: 0, by_kind: {} },
   '/engagements/e1/credentials': [],
   '/engagements/e1/findings': { findings: [finding('f1', 'First'), finding('f2', 'Second')], pages: 1, total: 2, by_severity: {}, by_status: { suggested: 2 } },
@@ -38,7 +39,7 @@ beforeEach(() => {
   requests = []
   setToken('token')
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
-    const url = config.url!
+    const url = config.url! + (config.params?.active ? '?active' : '')
     requests.push({ method: config.method!, url, body: config.data && JSON.parse(config.data) })
     const data = url === '/auth/me' ? { id: 'u1', username: 'jane', full_name: 'Jane', role } : answers[url]
     if (data === undefined) throw new Error(`No answer for ${url}`)
@@ -98,14 +99,16 @@ it('shows what the scanner is doing on every page', async () => {
       current_plugin: 'nuclei', current_started_at: new Date(Date.now() - 4.5 * 60_000).toISOString(),
     },
   }
-  const before = answers['/engagements/e1/runs']
-  answers['/engagements/e1/runs'] = { items: [run], pages: 1, total: 1 }
+  // Continued long after it was created, so it is not among the newest scans
+  const before = answers['/engagements/e1/runs?active']
+  answers['/engagements/e1/runs?active'] = { items: [run], pages: 1, total: 1 }
   try {
     open('/e/e1/targets')
     const status = await screen.findByRole('link', { name: 'nuclei running for 4 min, 2 of 3 tools done, 1 failed' })
     expect(status.getAttribute('href')).toBe('/e/e1/scans/r1')
+    expect(screen.getByRole('link', { name: 'Scan running' })).toBeTruthy()
   } finally {
-    answers['/engagements/e1/runs'] = before
+    answers['/engagements/e1/runs?active'] = before
   }
 })
 
