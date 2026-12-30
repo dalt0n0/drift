@@ -1892,6 +1892,8 @@ export interface components {
         };
         /** FindingListResponse */
         FindingListResponse: {
+            /** By Host */
+            by_host: components["schemas"]["HostCount"][];
             /** By Severity */
             by_severity: {
                 [key: string]: number;
@@ -1902,6 +1904,8 @@ export interface components {
             };
             /** Findings */
             findings: components["schemas"]["FindingResponse"][];
+            /** Hosts */
+            hosts: number;
             /** Page */
             page: number;
             /** Pages */
@@ -1958,6 +1962,8 @@ export interface components {
             evidence: {
                 [key: string]: unknown;
             };
+            /** Host */
+            host: string;
             /**
              * Id
              * Format: uuid
@@ -2044,6 +2050,14 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HostCount */
+        HostCount: {
+            /** Count */
+            count: number;
+            /** Host */
+            host: string;
+            worst: components["schemas"]["FindingSeverity"];
         };
         /** ImportResponse */
         ImportResponse: {
@@ -3724,6 +3738,9 @@ export interface operations {
                 tool?: string | null;
                 cisa_kev?: boolean | null;
                 assignee_id?: string | null;
+                host?: string | null;
+                /** @description The scan that found it first */
+                run_id?: string | null;
                 q?: string | null;
             };
             header?: never;

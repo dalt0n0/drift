@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset, AssetKind
-from app.models.finding import Finding, FindingSeverity, FindingStatus
+from app.models.finding import Finding, FindingSeverity, FindingStatus, host_of
 
 # Crawlers can return tens of thousands of pages. The rest stays in the artifact.
 MAX_URLS_PER_STEP = 1_000
@@ -472,6 +472,7 @@ async def save_findings(
             "severity": f.severity,
             "status": FindingStatus.suggested.value,
             "affected_target": clean(f.target)[:512],
+            "host": "" if f.category == "cloud" else host_of(clean(f.target)[:512]),
             "category": f.category,
             "cwe": f.cwe,
             "remediation": clean(f.remediation),

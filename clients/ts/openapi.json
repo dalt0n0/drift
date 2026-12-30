@@ -1772,6 +1772,13 @@
       },
       "FindingListResponse": {
         "properties": {
+          "by_host": {
+            "items": {
+              "$ref": "#/components/schemas/HostCount"
+            },
+            "title": "By Host",
+            "type": "array"
+          },
           "by_severity": {
             "additionalProperties": {
               "type": "integer"
@@ -1793,6 +1800,10 @@
             "title": "Findings",
             "type": "array"
           },
+          "hosts": {
+            "title": "Hosts",
+            "type": "integer"
+          },
           "page": {
             "title": "Page",
             "type": "integer"
@@ -1812,7 +1823,9 @@
           "page",
           "pages",
           "by_severity",
-          "by_status"
+          "by_status",
+          "by_host",
+          "hosts"
         ],
         "title": "FindingListResponse",
         "type": "object"
@@ -1969,6 +1982,10 @@
             "title": "Evidence",
             "type": "object"
           },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -2070,6 +2087,7 @@
           "cisa_kev",
           "attack_technique_ids",
           "affected_target",
+          "host",
           "evidence",
           "status",
           "discovered_by",
@@ -2360,6 +2378,28 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HostCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "worst": {
+            "$ref": "#/components/schemas/FindingSeverity"
+          }
+        },
+        "required": [
+          "host",
+          "count",
+          "worst"
+        ],
+        "title": "HostCount",
         "type": "object"
       },
       "ImportResponse": {
@@ -5752,6 +5792,42 @@
                 }
               ],
               "title": "Assignee Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Host"
+            }
+          },
+          {
+            "description": "The scan that found it first",
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The scan that found it first",
+              "title": "Run Id"
             }
           },
           {

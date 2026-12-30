@@ -36,6 +36,7 @@ from app.schemas.finding import (
     FindingMergeRequest,
     FindingResponse,
     FindingUpdateRequest,
+    HostCount,
 )
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
 
@@ -48,6 +49,10 @@ _CLEARABLE = {
 
 # Most severe first. The enum lists them in that order.
 SEVERITY_ORDER = case({s.value: i for i, s in enumerate(FindingSeverity)}, value=Finding.severity)
+
+
+# How many hosts the list names. The rest can be found by searching.
+MAX_HOSTS = 200
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +76,8 @@ async def list_findings(
     tool: str | None = Query(None),
     cisa_kev: bool | None = Query(None),
     assignee_id: uuid.UUID | None = Query(None),
+    host: str | None = Query(None, max_length=255),
+    run_id: uuid.UUID | None = Query(None, description="The scan that found it first"),
     q: str | None = Query(None, max_length=200),
 ):
     """List findings, most severe first. Duplicates only appear when asked for."""
@@ -84,6 +91,8 @@ async def list_findings(
         match.append(Finding.cisa_kev == cisa_kev)
     if assignee_id:
         match.append(Finding.assignee_id == assignee_id)
+    if run_id:
+        match.append(Finding.run_id == run_id)
     if q:
         columns = (Finding.title, Finding.affected_target, Finding.description)
         match.append(or_(*(column.icontains(q, autoescape=True) for column in columns)))
@@ -93,15 +102,30 @@ async def list_findings(
         if status
         else Finding.status != FindingStatus.duplicate.value
     )
+    # An empty host asks for the findings that belong to none
+    by_host_filter = Finding.host == host if host is not None else true()
 
     # Each group's counts ignore its own filter, so the UI can show them next to the choices
     async def count(column, other_filter) -> dict[str, int]:
         rows = await db.execute(
-            select(column, func.count()).where(*match, other_filter).group_by(column)
+            select(column, func.count())
+            .where(*match, by_host_filter, other_filter)
+            .group_by(column)
         )
         return dict(rows.tuples().all())
 
-    match_all = [*match, by_severity_filter, by_status_filter]
+    worst = func.min(SEVERITY_ORDER)
+    hosts = (
+        await db.execute(
+            select(Finding.host, func.count(), worst, func.count().over())
+            .where(*match, by_severity_filter, by_status_filter)
+            .group_by(Finding.host)
+            .order_by(worst, func.count().desc(), Finding.host)
+            .limit(MAX_HOSTS)
+        )
+    ).all()
+
+    match_all = [*match, by_host_filter, by_severity_filter, by_status_filter]
     total = await db.scalar(select(func.count(Finding.id)).where(*match_all))
     rows = await db.scalars(
         select(Finding)
@@ -117,6 +141,11 @@ async def list_findings(
         pages=max(1, math.ceil(total / page_size)),
         by_severity=await count(Finding.severity, by_status_filter),
         by_status=await count(Finding.status, by_severity_filter),
+        by_host=[
+            HostCount(host=name, count=number, worst=list(FindingSeverity)[rank])
+            for name, number, rank, _ in hosts
+        ],
+        hosts=hosts[0][3] if hosts else 0,
     )
 
 

@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.core.security import create_access_token
 from app.models import EngagementRun, Finding
 from app.models.audit import AuditEntry
+from app.models.finding import host_of
 from app.plugins.tool_runner import ToolResult
 from app.services import importers, reporting
 from app.services.run_executor import run_next
@@ -87,6 +88,57 @@ async def test_filter_and_bulk_triage(api, db, engagement):
     assert (await api.post(f"{url}/bulk", json={"ids": ids})).status_code == 422
     entry = await db.scalar(select(AuditEntry).where(AuditEntry.action == "finding.bulk_update"))
     assert [f["status"] for f in entry.before_state["findings"]] == ["suggested"] * 2
+
+
+@pytest.mark.parametrize(
+    ("target", "host"),
+    [
+        ("https://Shop.example.com:8443/a?b=http://other.example", "shop.example.com"),
+        ("http://user:pw@example.com/", "example.com"),
+        ("http://[2001:DB8::1]:8080/x", "2001:db8::1"),
+        ("[2001:db8::1]:443", "2001:db8::1"),
+        ("2001:0db8:0::1", "2001:db8::1"),
+        ("vpn.example.com:443", "vpn.example.com"),
+        ("203.0.113.5:445/tcp", "203.0.113.5"),
+        ("example.com./login", "example.com"),
+        ("server_01", "server_01"),
+        ("203.0.113.0/24", ""),
+        ("http://[broken", ""),
+        ("arn:aws:s3:::backups", ""),
+        ("The login form", ""),
+        ("a.example.com, b.example.com", ""),
+        ("", ""),
+    ],
+)
+def test_host_of_an_affected_target(target, host):
+    assert host_of(target) == host
+
+
+async def test_findings_are_counted_and_filtered_by_host(api, db, engagement):
+    shop = "https://shop.example.com"
+    await _finding(db, engagement, affected_target=f"{shop}/a", severity="low")
+    moved = await _finding(db, engagement, affected_target="shop.example.com:443")
+    await _finding(db, engagement, affected_target="[2001:db8::1]:22", severity="critical")
+    await _finding(db, engagement, affected_target="s3", category="cloud", status="suggested")
+    url = f"/api/engagements/{engagement.id}/findings"
+
+    body = (await api.get(url)).json()
+    assert [(h["host"], h["count"], h["worst"]) for h in body["by_host"]] == [
+        ("2001:db8::1", 1, "critical"),
+        ("shop.example.com", 2, "high"),
+        ("", 1, "high"),
+    ]
+    assert body["hosts"] == 3
+    # The host list keeps its other entries, and follows the other filters
+    body = (await api.get(url, params={"host": "shop.example.com", "severity": "low"})).json()
+    assert (body["total"], len(body["by_host"])) == (1, 1)
+    assert body["by_severity"] == {"high": 1, "low": 1}
+    body = (await api.get(url, params={"host": ""})).json()
+    assert (body["total"], body["hosts"]) == (1, 3)
+
+    resp = await api.patch(f"/api/findings/{moved.id}", json={"affected_target": "10.0.0.1:80"})
+    assert resp.json()["host"] == "10.0.0.1"
+    assert (await api.get(url, params={"run_id": str(engagement.id)})).json()["total"] == 0
 
 
 async def test_merge_keeps_duplicates_out_of_lists_and_reports(api, db, engagement):
