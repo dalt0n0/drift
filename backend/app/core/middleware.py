@@ -13,6 +13,22 @@ logger = structlog.get_logger(__name__)
 settings = get_settings()
 
 
+# Answers are data, so a browser that opens one has nothing to load. The UI's pages have
+# their own policy, in clients/ts/nginx.conf.
+_API_CSP = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+# FastAPI's pages have an inline script and load Swagger UI and ReDoc from a CDN
+_DOCS_CSP = (
+    "default-src 'none'; "
+    "script-src 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "style-src 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; "
+    "font-src https://fonts.gstatic.com; "
+    "img-src 'self' data: https://fastapi.tiangolo.com https://cdn.redoc.ly; "
+    "connect-src 'self'; "
+    "worker-src blob:; "
+    "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+
 class RequestIDMiddleware(BaseHTTPMiddleware):
     """Inject X-Request-ID header; bind to structlog context."""
 
@@ -41,13 +57,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://unpkg.com; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; "
-            "connect-src 'self' ws: wss:; "
-            "frame-ancestors 'none';"
-        )
+        # The docs pages only exist with DEBUG=true
+        is_docs = settings.DEBUG and request.url.path in ("/api/docs", "/api/redoc")
+        response.headers["Content-Security-Policy"] = _DOCS_CSP if is_docs else _API_CSP
 
         return response

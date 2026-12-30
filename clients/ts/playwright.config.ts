@@ -23,7 +23,8 @@ export default defineConfig({
       env: { PORT: '8010' },
     },
     {
-      command: 'npx vite --port 3010 --strictPort',
+      // The built UI with nginx's headers, because the policy decides what a page may load
+      command: 'npx vite build && npx vite preview --port 3010 --strictPort',
       url: 'http://localhost:3010',
       env: { DRIFT_API: 'http://localhost:8010' },
     },
