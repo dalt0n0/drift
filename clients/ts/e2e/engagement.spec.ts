@@ -76,6 +76,13 @@ test('from a new engagement to the report the client downloads', async ({ browse
     await expect(tester.getByRole('paragraph').filter({ hasText: 'The source code can be downloaded.' })).toBeVisible()
     await tester.keyboard.press('c')
     await expect(tester.getByRole('combobox', { name: 'Status' })).toHaveValue('confirmed')
+    await tester.keyboard.press('u') // back to where it was
+    await expect(tester.getByRole('combobox', { name: 'Status' })).toHaveValue('suggested')
+    await tester.getByRole('region', { name: 'Finding', exact: true }).getByRole('button', { name: 'Confirm' }).click()
+    await expect(tester.getByRole('combobox', { name: 'Status' })).toHaveValue('confirmed')
+    await tester.getByRole('button', { name: /^Open/ }).click()
+    await tester.getByRole('navigation', { name: 'Hosts' }).getByRole('button', { name: /example\.com/ }).click()
+    await expect(tester).toHaveURL(/host=example\.com/)
     await tester.reload() // the address keeps the open finding
     await expect(tester.getByRole('heading', { name: 'Exposed Git repository' })).toBeVisible()
   })

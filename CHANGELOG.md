@@ -36,6 +36,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 ### Changed
 - New look and layout. Each engagement has four stages (Setup, Scan, Review, Report) and opens at the one the work is in; a line at the bottom shows the running scan. Findings, assets and the vault are now called Review, Targets and Logins, and old links still work
 - Scans record when each tool started and finished
+- Review shows hosts, findings and the open finding side by side, with the output of a running scan below. The last decision can be undone, and results appear each time a tool ends. Run `alembic upgrade head`
+- `GET /engagements/{id}/findings` can filter by `host` and `run_id`, and counts findings per host
 - **Action needed:** authorization has to be confirmed again for every engagement, because earlier confirmations have no letter
 - **Action needed:** add viewers, testers and clients to the engagements they work on. They no longer see all of them
 - **Action needed:** remove the `CELERY_*` settings and start the new `worker` service

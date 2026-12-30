@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { cancelRun, deleteRun, download, getRun, resumeRun, retryRun } from '../api'
 import { Button, ConfirmButton, ErrorNotice, Notice, Pending, Pill, RunStatusPill, useAction } from '../components/ui'
+import { Log } from '../components/Output'
 import { atLeast } from '../lib/access'
 import { useEngagement } from '../lib/context'
 import { moment } from '../lib/format'
@@ -104,23 +105,5 @@ function StepState({ result, current, active }: { result?: StepResult; current: 
       </Pill>
       {result.error && <div className="small muted">{result.error}</div>}
     </>
-  )
-}
-
-function Log({ lines }: { lines: { id: number; step: string | null; kind: string; text: string }[] }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
-  useEffect(() => {
-    // Keep up with new lines, unless the reader has scrolled up
-    if (follow.current && ref.current) ref.current.scrollTop = ref.current.scrollHeight
-  }, [lines])
-  return (
-    <div
-      ref={ref} className="log" tabIndex={0} role="log" aria-live="off" aria-label="Output"
-      onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}
-    >
-      {lines.length === 0 && <span className="muted">No output yet.</span>}
-      {lines.map(line => <div key={line.id} className={line.kind}>{line.kind !== 'output' && line.step ? `[${line.step}] ` : ''}{line.text}</div>)}
-    </div>
   )
 }

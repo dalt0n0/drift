@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import enum
+import re
 import uuid
 from datetime import UTC, datetime
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from sqlalchemy import (
     Boolean,
@@ -16,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -25,6 +29,27 @@ from app.database import Base
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def host_of(target: str) -> str:
+    """The host in an affected target, or "" when it names no single host."""
+    target = target.strip()
+    if "://" in target:
+        try:
+            name = urlsplit(target).hostname or ""
+        except ValueError:
+            return ""
+    else:
+        name, _, rest = target.partition("/")
+        if rest.isdigit():
+            return ""  # an address range
+        if match := re.fullmatch(r"\[(.+)\](?::\d+)?|([^:]+):\d+", name):
+            name = match[1] or match[2]
+    name = name.lower().rstrip(".")
+    try:
+        return str(ip_address(name))
+    except ValueError:
+        return name if len(name) <= 255 and re.fullmatch(r"[\w-]+(\.[\w-]+)*", name) else ""
 
 
 class FindingSeverity(str, enum.Enum):
@@ -49,6 +74,7 @@ class Finding(Base):
     __tablename__ = "findings"
     __table_args__ = (
         Index("ix_findings_engagement_id", "engagement_id"),
+        Index("ix_findings_engagement_host", "engagement_id", "host"),
         Index("ix_findings_severity", "severity"),
         Index("ix_findings_status", "status"),
         Index("ix_findings_run_id", "run_id"),
@@ -79,6 +105,8 @@ class Finding(Base):
     cisa_kev: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     attack_technique_ids: Mapped[list] = mapped_column(ARRAY(String), nullable=False, default=list)
     affected_target: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    # Follows affected_target. Empty when that names no single host, such as a cloud account.
+    host: Mapped[str] = mapped_column(String(255), nullable=False, default="", server_default="")
     # JSONB: screenshots, output snippets, request/response pairs
     evidence: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(
@@ -118,3 +146,10 @@ class Finding(Base):
     # Relationships
     engagement = relationship("Engagement", foreign_keys=[engagement_id])
     run = relationship("EngagementRun", foreign_keys=[run_id])
+
+
+@event.listens_for(Finding, "before_insert")
+@event.listens_for(Finding, "before_update")
+def _set_host(_mapper, _connection, finding: Finding) -> None:
+    # Cloud checks name a resource or a service there
+    finding.host = "" if finding.category == "cloud" else host_of(finding.affected_target or "")

@@ -95,11 +95,12 @@ export const retryRun = (runId: string) => api.post<Run>(`/runs/${runId}/retry`)
 export const deleteRun = (runId: string) => api.delete(`/runs/${runId}`)
 
 // ── Findings ─────────────────────────────────────────────────────────
-export interface FindingFilter { status?: FindingStatus[]; severity?: Severity[]; q?: string; assignee_id?: string; page?: number }
+export interface FindingFilter { status?: FindingStatus[]; severity?: Severity[]; q?: string; host?: string; assignee_id?: string; page?: number }
 export const getFindings = (id: string, params: FindingFilter) =>
   api.get<{
     findings: Finding[]; total: number; page: number; pages: number
     by_severity: Partial<Record<Severity, number>>; by_status: Partial<Record<FindingStatus, number>>
+    by_host: Schemas['HostCount'][]; hosts: number
   }>(`${e(id)}/findings`, { params }).then(data)
 export const getFinding = (findingId: string) => api.get<Finding>(`/findings/${findingId}`).then(data)
 export const createFinding = (id: string, body: Partial<Schemas['FindingCreateRequest']>) =>

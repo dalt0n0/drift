@@ -1,16 +1,18 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   bulkUpdateFindings, createFinding, deleteFinding, getFinding, getFindings, getMembers, getUsers, mergeFindings, retestFinding, updateFinding,
 } from '../api'
 import {
-  Button, ConfirmButton, Empty, ErrorNotice, Field, FindingStatusPill, FormDialog, Input, Notice, Pager, Pending, Pill, SearchBox, Select, SeverityPill,
+  Button, ConfirmButton, Empty, ErrorNotice, Field, FindingStatusPill, FormDialog, Input, Pager, Pending, Pill, SearchBox, Select, SeverityPill,
   Textarea, useAction,
 } from '../components/ui'
+import { OutputPanel } from '../components/Output'
 import { atLeast } from '../lib/access'
 import { useEngagement } from '../lib/context'
 import { label, moment, plural } from '../lib/format'
+import { useActiveRuns } from '../lib/stages'
 import { FINDING_STATUSES, SEVERITIES, type Engagement, type Finding, type FindingStatus, type Severity } from '../types'
 
 const VIEWS: Record<string, { name: string; status?: FindingStatus[] }> = {
@@ -29,18 +31,33 @@ function useAssignees(e: Engagement) {
   return users.data?.filter(u => u.is_active && (atLeast(u, 'lead') || u.id === e.owner_id || members.data?.some(m => m.user_id === u.id))) ?? []
 }
 
+const NO_HOST = '-' // in the address: findings that belong to no single host
+
+type Decision = { text: string; before: Pick<Finding, 'id' | 'status'>[] }
+
 export default function Findings() {
+  const { engagement } = useEngagement()
+  return <Review key={engagement.id} />
+}
+
+/** The hosts, the findings on them, and the open finding, side by side. */
+function Review() {
   const { user, engagement: e } = useEngagement()
   const { findingId } = useParams()
   const navigate = useNavigate()
+  const client = useQueryClient()
   const [search, setSearch] = useSearchParams()
   const [picked, setPicked] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
+  // Merging or deleting ends this: undoing would bring a merged finding back
+  const [last, setLast] = useState<Decision | null>(null)
   const tester = atLeast(user, 'tester')
+  const run = useActiveRuns(e.id).data?.items.filter(r => r.status === 'running').at(-1)
 
   const wanted = search.get('status') ?? 'open'
   const view = wanted in VIEWS ? wanted : 'open'
   const severity = (search.get('severity') ?? '') as Severity | ''
+  const host = search.get('host') ?? ''
   const q = search.get('q') ?? ''
   const page = Number(search.get('page') ?? 1)
   const mine = search.get('mine') === '1'
@@ -55,10 +72,10 @@ export default function Findings() {
   }
 
   const list = useQuery({
-    queryKey: ['findings', e.id, view, severity, q, page, mine],
+    queryKey: ['findings', e.id, view, severity, host, q, page, mine],
     queryFn: () => getFindings(e.id, {
       status: VIEWS[view].status, severity: severity ? [severity] : undefined, q: q || undefined,
-      assignee_id: mine ? user.id : undefined, page,
+      host: host === NO_HOST ? '' : host || undefined, assignee_id: mine ? user.id : undefined, page,
     }),
     placeholderData: keepPreviousData,
   })
@@ -66,27 +83,53 @@ export default function Findings() {
   const count = (name: string) => VIEWS[name].status?.reduce((sum, s) => sum + (list.data?.by_status[s] ?? 0), 0)
   const path = (id: string) => `/e/${e.id}/review/${id}?${search}`
 
+  // Decisions can empty the last page
+  const pages = list.data?.pages ?? page
+  useEffect(() => {
+    if (page > pages && !list.isPlaceholderData) update({ page: String(pages) })
+  })
+
   const index = items.findIndex(f => f.id === findingId)
   const go = (step: number) => {
     const next = items[index < 0 ? 0 : index + step]
     if (next) navigate(path(next.id))
   }
-  const triage = useAction(({ id, status }: { id: string; status: FindingStatus }) => updateFinding(id, { status }), ['findings', e.id], ['finding'], ['engagements'])
+  const reloads = [['findings', e.id], ['finding'], ['engagements']]
+  const triage = useAction(({ id, status }: { id: string; status: FindingStatus }) => updateFinding(id, { status }), ...reloads)
   /** After a decision the finding leaves the list, so open the one after it. */
-  const decide = (id: string, status: FindingStatus) => {
-    const at = items.findIndex(f => f.id === id)
+  const decide = (f: Finding, status: FindingStatus) => {
+    if (f.status === status) return
+    const at = items.findIndex(item => item.id === f.id)
     const next = at >= 0 && VIEWS[view].status && !VIEWS[view].status.includes(status) ? items[at + 1] ?? items[at - 1] : undefined
-    triage.mutate({ id, status }, { onSuccess: () => { if (next) navigate(path(next.id)) } })
+    triage.mutate({ id: f.id, status }, {
+      onSuccess: () => {
+        setLast({ text: `${f.title}: ${label(status).toLowerCase()}`, before: [{ id: f.id, status: f.status }] })
+        if (next) navigate(path(next.id))
+      },
+    })
   }
+  const undo = useAction(async ({ before }: Decision) => {
+    for (const status of new Set(before.map(f => f.status))) {
+      await bulkUpdateFindings(e.id, { ids: before.filter(f => f.status === status).map(f => f.id), status })
+    }
+  }, ...reloads)
+  const takeBack = (decision: Decision) => undo.mutate(decision, {
+    onSuccess: () => {
+      setLast(null)
+      if (decision.before.length === 1) navigate(path(decision.before[0].id))
+    },
+  })
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement
-      if (event.ctrlKey || event.metaKey || event.altKey || target.closest('input, textarea, select, dialog')) return
+      if (event.ctrlKey || event.metaKey || event.altKey || target.closest('input:not([type=checkbox]), textarea, select, dialog')) return
       const status = ({ c: 'confirmed', o: 'open', f: 'false_positive', r: 'remediated' } as const)[event.key as 'c']
+      const finding = client.getQueryData<Finding>(['finding', findingId])
       if (event.key === 'j') go(1)
       else if (event.key === 'k') go(-1)
-      else if (status && tester && findingId && !triage.isPending) decide(findingId, status)
+      else if (event.key === 'u' && last && !undo.isPending) takeBack(last)
+      else if (status && tester && finding && !triage.isPending) decide(finding, status)
       else return
       event.preventDefault()
     }
@@ -94,76 +137,150 @@ export default function Findings() {
     return () => document.removeEventListener('keydown', onKey)
   })
 
+  const hosts = list.data?.by_host ?? []
+  const everyHost = !list.data || list.data.hosts === hosts.length
+  const choices: { value: string; name: string; count?: number; worst?: Severity }[] = [
+    { value: '', name: 'All hosts', count: everyHost ? hosts.reduce((sum, h) => sum + h.count, 0) : undefined, worst: hosts[0]?.worst },
+    ...hosts.map(h => ({ value: h.host || NO_HOST, name: h.host || 'No single host', count: h.count, worst: h.worst })),
+  ]
+  // The other filters can leave the chosen host without findings
+  if (host && !choices.some(c => c.value === host)) choices.splice(1, 0, { value: host, name: host === NO_HOST ? 'No single host' : host, count: 0 })
+
   return (
-    <div className={findingId ? 'split has-detail' : 'split'}>
-      <section className="split-list" aria-label="Findings">
-        <div className="split-head">
-          <div className="row">
-            <h1>Findings</h1>
-            {tester && <Button size="sm" icon="plus" className="right" onClick={() => setAdding(true)}>Add</Button>}
-          </div>
-          <div className="tabs" role="group" aria-label="Status">
-            {Object.entries(VIEWS).map(([key, { name }]) => (
-              <button key={key} className={view === key ? 'active' : ''} aria-pressed={view === key} onClick={() => update({ status: key })}>{name} {count(key)}</button>
-            ))}
-          </div>
-          <div className="row" style={{ flexWrap: 'nowrap' }}>
-            <SearchBox value={q} onChange={value => update({ q: value })} placeholder="Search findings" />
-            <Select
-              aria-label="Severity" value={severity} onChange={value => update({ severity: value })} style={{ width: 130 }}
-              options={{ '': 'Any severity', ...Object.fromEntries(SEVERITIES.map(s => [s, `${label(s)} (${list.data?.by_severity[s] ?? 0})`])) } as Record<Severity | '', string>}
-            />
-          </div>
-          <label className="check small"><input type="checkbox" checked={mine} onChange={ev => update({ mine: ev.target.checked ? '1' : undefined })} />Only assigned to me</label>
-        </div>
-        {picked.length > 0 && <BulkBar engagement={e} picked={picked} items={items} onDone={() => setPicked([])} />}
-        <div className="split-scroll">
-          <Pending query={list}>
-            {items.length === 0 && <Empty icon="bug" title={view === 'suggested' ? 'Nothing to review' : 'No findings here'} />}
-            {items.length > 0 && tester && (
-              <label className="check small muted" style={{ padding: '8px 14px' }}>
-                <input type="checkbox" checked={picked.length === items.length} onChange={ev => setPicked(ev.target.checked ? items.map(f => f.id) : [])} />Select this page
-              </label>
-            )}
-            {items.map(f => (
-              <div key={f.id} className={f.id === findingId ? 'item active' : 'item'}>
-                {tester && (
-                  <input
-                    type="checkbox" aria-label={`Select ${f.title}`} checked={picked.includes(f.id)}
-                    onChange={ev => setPicked(ev.target.checked ? [...picked, f.id] : picked.filter(id => id !== f.id))}
-                  />
-                )}
-                <Link to={path(f.id)} aria-current={f.id === findingId || undefined}>
-                  <span>{f.title}</span>
-                  <span className="row small"><SeverityPill severity={f.severity} /><FindingStatusPill status={f.status} /></span>
-                  <span className="mono muted small">{f.affected_target}</span>
-                </Link>
+    <div className="review">
+      <div className={findingId ? 'panes has-detail' : 'panes'}>
+        <nav className="hosts" aria-label="Hosts">
+          <h2>{plural(list.data?.hosts ?? 0, 'host')}</h2>
+          {choices.map(c => (
+            <button key={c.value} aria-pressed={host === c.value} title={c.name} onClick={() => update({ host: c.value })}>
+              <span className={c.value && c.value !== NO_HOST ? 'mono' : undefined}>{c.name}</span>
+              <span className="tone" data-tone={c.worst}>{c.count}</span>
+            </button>
+          ))}
+          {!everyHost && <p className="muted small">The {hosts.length} with the most serious findings. Search to find others.</p>}
+        </nav>
+        <section className="findings" aria-label="Findings">
+          <div className="findings-head">
+            <div className="row">
+              <h1>Findings</h1>
+              <div className="tabs" role="group" aria-label="Status">
+                {Object.entries(VIEWS).map(([key, { name }]) => (
+                  <button key={key} className={view === key ? 'active' : ''} aria-pressed={view === key} onClick={() => update({ status: key })}>{name} {count(key)}</button>
+                ))}
               </div>
-            ))}
-            <Pager page={page} pages={list.data?.pages ?? 1} onChange={p => update({ page: String(p) })} />
-          </Pending>
+              {tester && <Button size="sm" icon="plus" className="right" onClick={() => setAdding(true)}>Add</Button>}
+            </div>
+            <div className="row">
+              <div style={{ flex: '1 1 160px' }}><SearchBox value={q} onChange={value => update({ q: value })} placeholder="Search findings" /></div>
+              <Select
+                className="input host-choice" aria-label="Host" value={host} onChange={value => update({ host: value })}
+                options={Object.fromEntries(choices.map(c => [c.value, c.count === undefined ? c.name : `${c.name} (${c.count})`])) as Record<string, string>}
+              />
+              <Select
+                aria-label="Severity" value={severity} onChange={value => update({ severity: value })} style={{ width: 130 }}
+                options={{ '': 'Any severity', ...Object.fromEntries(SEVERITIES.map(s => [s, `${label(s)} (${list.data?.by_severity[s] ?? 0})`])) } as Record<Severity | '', string>}
+              />
+              <label className="check small"><input type="checkbox" checked={mine} onChange={ev => update({ mine: ev.target.checked ? '1' : undefined })} />Assigned to me</label>
+            </div>
+          </div>
+          {picked.length > 0 && <BulkBar engagement={e} picked={picked} items={items} onDone={() => setPicked([])} onDecided={setLast} onMerged={() => setLast(null)} />}
+          <div className="findings-scroll">
+            <Pending query={list}>
+              {items.length === 0
+                ? <Empty icon="bug" title={view === 'suggested' && !severity && !host && !q && !mine ? 'Nothing to review' : 'No findings here'} />
+                : <Table items={items} current={findingId} path={path} picked={tester ? picked : undefined} onPick={setPicked} />}
+              <Pager page={page} pages={pages} onChange={p => update({ page: String(p) })} />
+            </Pending>
+          </div>
+          {run && <OutputPanel key={run.id} run={run} />}
+        </section>
+        <section key={findingId} className="detail" aria-label="Finding">
+          {findingId
+            ? <Detail id={findingId} back={`/e/${e.id}/review?${search}`} onDecide={decide} onDeleted={() => setLast(null)} busy={triage.isPending} error={triage.error ?? undo.error} />
+            : <Empty icon="bug" title="Select a finding" />}
+        </section>
+      </div>
+      {tester && (
+        <div className="decisions">
+          <div role="status">{last && <span>{last.text}</span>}</div>
+          {last && <Button size="sm" disabled={undo.isPending} onClick={() => takeBack(last)}>Undo</Button>}
+          <span className="keys right">Keys: J next, K previous, C confirm, O open, F false positive, R remediated, U undo</span>
         </div>
-        {tester && <p className="muted small" style={{ padding: '8px 14px', borderTop: '1px solid var(--line)' }}>Keys: j next, k previous, c confirm, o open, f false positive, r remediated</p>}
-      </section>
-      <section className="split-detail" aria-label="Finding">
-        {findingId
-          ? <Detail key={findingId} id={findingId} back={`/e/${e.id}/review?${search}`} onDecide={decide} error={triage.error} />
-          : <Empty icon="bug" title="Select a finding" />}
-      </section>
+      )}
       {adding && <EditFinding engagement={e} onClose={() => setAdding(false)} onSaved={f => navigate(`/e/${e.id}/review/${f.id}`)} />}
     </div>
   )
 }
 
-function BulkBar({ engagement: e, picked, items, onDone }: { engagement: Engagement; picked: string[]; items: Finding[]; onDone: () => void }) {
+/** Without "picked" the rows cannot be selected. */
+function Table({ items, current, path, picked, onPick }: {
+  items: Finding[]; current?: string; path: (id: string) => string; picked?: string[]; onPick: (ids: string[]) => void
+}) {
+  const navigate = useNavigate()
+  const row = useRef<HTMLTableRowElement>(null)
+  useEffect(() => {
+    row.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [current])
+  return (
+    <table>
+      <thead>
+        <tr>
+          {picked && (
+            <th className="pick">
+              <input type="checkbox" aria-label="Select this page" checked={picked.length === items.length} onChange={ev => onPick(ev.target.checked ? items.map(f => f.id) : [])} />
+            </th>
+          )}
+          <th className="severity">Severity</th><th>Finding</th><th className="target">Target</th><th className="tool">Tool</th><th className="status">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map(f => (
+          <tr
+            key={f.id} ref={f.id === current ? row : undefined} className={f.id === current ? 'active' : undefined}
+            // The link is for the keyboard; with a mouse the whole row works
+            onClick={ev => { if (!(ev.target as HTMLElement).closest('a, input')) navigate(path(f.id)) }}
+          >
+            {picked && (
+              <td className="pick">
+                <input
+                  type="checkbox" aria-label={`Select ${f.title}`} checked={picked.includes(f.id)}
+                  onChange={ev => onPick(ev.target.checked ? [...picked, f.id] : picked.filter(id => id !== f.id))}
+                />
+              </td>
+            )}
+            <td className="severity tone" data-tone={f.severity}>{label(f.severity)}</td>
+            <td>
+              <Link to={path(f.id)} aria-current={f.id === current || undefined}>{f.title}</Link>
+              <div className="also mono muted small">{f.affected_target}</div>
+            </td>
+            <td className="target mono" title={f.affected_target}>{f.affected_target}</td>
+            <td className="tool mono">{f.discovered_by || 'manual'}</td>
+            <td className="status muted">{f.status === 'suggested' ? 'To review' : label(f.status)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function BulkBar({ engagement: e, picked, items, onDone, onDecided, onMerged }: {
+  engagement: Engagement; picked: string[]; items: Finding[]; onDone: () => void; onDecided: (decision: Decision) => void; onMerged: () => void
+}) {
   const assignees = useAssignees(e)
   const [into, setInto] = useState<string | null>(null)
   const change = useAction((body: Parameters<typeof bulkUpdateFindings>[1]) => bulkUpdateFindings(e.id, body), ['findings', e.id], ['finding'], ['engagements'])
   const merge = useAction((id: string) => mergeFindings(id, picked.filter(p => p !== id)), ['findings', e.id], ['finding'], ['engagements'])
-  const apply = (body: { status?: FindingStatus; severity?: Severity; assignee_id?: string }) =>
-    change.mutate({ ids: picked, ...body }, { onSuccess: onDone })
+  const apply = (body: { status?: FindingStatus; severity?: Severity; assignee_id?: string }) => {
+    const before = items.filter(f => picked.includes(f.id)).map(({ id, status }) => ({ id, status }))
+    change.mutate({ ids: picked, ...body }, {
+      onSuccess: () => {
+        if (body.status) onDecided({ text: `${plural(before.length, 'finding')}: ${label(body.status).toLowerCase()}`, before })
+        onDone()
+      },
+    })
+  }
   return (
-    <div className="split-head" role="group" aria-label="Selected findings">
+    <div className="findings-head" role="group" aria-label="Selected findings">
       <strong className="small">{picked.length} selected</strong>
       <div className="row">
         <select className="input" style={{ width: 'auto' }} aria-label="Set status" value="" onChange={ev => apply({ status: ev.target.value as FindingStatus })}>
@@ -182,7 +299,7 @@ function BulkBar({ engagement: e, picked, items, onDone }: { engagement: Engagem
       </div>
       <ErrorNotice error={change.error} />
       {into && (
-        <FormDialog title={`Merge ${picked.length} findings`} submit="Merge" onClose={() => setInto(null)} onSubmit={async () => { await merge.mutateAsync(into); onDone() }}>
+        <FormDialog title={`Merge ${picked.length} findings`} submit="Merge" onClose={() => setInto(null)} onSubmit={async () => { await merge.mutateAsync(into); onMerged(); onDone() }}>
           <Field label="Keep this one" hint="The others are marked as its duplicates and leave the report.">
             <Select value={into} onChange={setInto} options={Object.fromEntries(items.filter(f => picked.includes(f.id)).map(f => [f.id, `${f.title} (${f.affected_target})`]))} />
           </Field>
@@ -194,7 +311,9 @@ function BulkBar({ engagement: e, picked, items, onDone }: { engagement: Engagem
 
 const RETESTS = { still_present: 'Still present', not_found: 'Not found again', inconclusive: 'No clear result' }
 
-function Detail({ id, back, onDecide, error }: { id: string; back: string; onDecide: (id: string, status: FindingStatus) => void; error: unknown }) {
+function Detail({ id, back, onDecide, onDeleted, busy, error }: {
+  id: string; back: string; onDecide: (f: Finding, status: FindingStatus) => void; onDeleted: () => void; busy: boolean; error: unknown
+}) {
   const { user, engagement: e } = useEngagement()
   const navigate = useNavigate()
   const tester = atLeast(user, 'tester')
@@ -211,7 +330,7 @@ function Detail({ id, back, onDecide, error }: { id: string; back: string; onDec
 
   return (
     <article className="stack">
-      <div><Link className="btn ghost sm back" to={back}>Back to list</Link></div>
+      <div className="back"><Link className="btn ghost sm" to={back}>Back to list</Link></div>
       <div>
         <h1>{f.title}</h1>
         <p className="mono muted">{f.affected_target}</p>
@@ -225,9 +344,16 @@ function Detail({ id, back, onDecide, error }: { id: string; back: string; onDec
         {f.cwe && <Pill>{f.cwe}</Pill>}
         {f.tags.map(tag => <Pill key={tag}>{tag}</Pill>)}
       </div>
+      {f.status === 'suggested' && <p className="muted small">A tool suggested this. It stays out of the report until someone reviews it.</p>}
+      {tester && f.status === 'suggested' && (
+        <div className="row">
+          <Button variant="primary" disabled={busy} onClick={() => onDecide(f, 'confirmed')}>Confirm</Button>
+          <Button disabled={busy} onClick={() => onDecide(f, 'false_positive')}>False positive</Button>
+        </div>
+      )}
       {tester && (
         <div className="row">
-          <div style={{ width: 160 }}><Select aria-label="Status" value={f.status} options={FINDING_STATUSES} onChange={s => onDecide(id, s)} /></div>
+          <div style={{ width: 160 }}><Select aria-label="Status" value={f.status} options={FINDING_STATUSES} onChange={s => onDecide(f, s)} /></div>
           <div style={{ width: 180 }}>
             <Select
               aria-label="Assigned to" value={f.assignee_id ?? ''} onChange={value => assign.mutate(value || null)}
@@ -238,12 +364,11 @@ function Detail({ id, back, onDecide, error }: { id: string; back: string; onDec
           {f.run_id && (
             <Button size="sm" icon="refresh" disabled={retest.isPending} onClick={() => retest.mutate(undefined, { onSuccess: run => navigate(`/e/${e.id}/scans/${run.id}`) })}>Retest</Button>
           )}
-          <ConfirmButton title="Delete finding" action="Delete" onConfirm={async () => { await remove.mutateAsync(undefined); navigate(back) }}
+          <ConfirmButton title="Delete finding" action="Delete" onConfirm={async () => { await remove.mutateAsync(undefined); onDeleted(); navigate(back) }}
             body={<>This deletes <strong>{f.title}</strong> with its evidence and cannot be undone. To keep a record, mark it as a false positive instead.</>} />
         </div>
       )}
       <ErrorNotice error={error ?? assign.error ?? retest.error} />
-      {f.status === 'suggested' && <Notice tone="medium">A tool suggested this. It stays out of the report until someone reviews it.</Notice>}
       <Section title="Description" text={f.description} />
       <section className="stack tight">
         <h2>Evidence</h2>
@@ -272,7 +397,7 @@ function Detail({ id, back, onDecide, error }: { id: string; back: string; onDec
   )
 }
 
-/** Short values as a list, and requests, responses and output in full. Leaves out what is empty. */
+/** The request and response first, then short values as a list, then other long ones. Leaves out what is empty. */
 function Evidence({ evidence }: { evidence: Record<string, unknown> }) {
   const { raw, ...rest } = evidence
   const all = { ...rest, ...(raw && typeof raw === 'object' ? raw : { raw }) }
@@ -282,13 +407,16 @@ function Evidence({ evidence }: { evidence: Record<string, unknown> }) {
       const flat = Array.isArray(value) && value.every(v => typeof v !== 'object')
       return [key, flat ? value.join('\n') : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)] as const
     })
+  const exchange = (key: string) => key === 'request' || key === 'response'
   const long = (value: string) => value.length > 200 || value.includes('\n')
+  const blocks = (some: typeof entries) => some.map(([key, value]) => <div key={key}><h3>{label(key)}</h3><pre className="block">{value}</pre></div>)
   return (
     <>
+      {blocks(entries.filter(([key]) => exchange(key)).sort(([a], [b]) => a.localeCompare(b)))}
       <dl className="facts">
-        {entries.filter(([, value]) => !long(value)).map(([key, value]) => <Fragment key={key}><dt>{label(key)}</dt><dd className="mono">{value}</dd></Fragment>)}
+        {entries.filter(([key, value]) => !exchange(key) && !long(value)).map(([key, value]) => <Fragment key={key}><dt>{label(key)}</dt><dd className="mono">{value}</dd></Fragment>)}
       </dl>
-      {entries.filter(([, value]) => long(value)).map(([key, value]) => <div key={key}><h3>{label(key)}</h3><pre className="block">{value}</pre></div>)}
+      {blocks(entries.filter(([key, value]) => !exchange(key) && long(value)))}
     </>
   )
 }

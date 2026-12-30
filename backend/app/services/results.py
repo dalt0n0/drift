@@ -16,7 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.asset import Asset, AssetKind
-from app.models.finding import Finding, FindingSeverity, FindingStatus
+from app.models.finding import Finding, FindingSeverity, FindingStatus, host_of
 
 # Crawlers can return tens of thousands of pages. The rest stays in the artifact.
 MAX_URLS_PER_STEP = 1_000
@@ -42,6 +42,8 @@ class FindingData:
     description: str = ""
     # What makes two reports the same issue, together with the target
     key: str = ""
+    # An earlier spelling of the target, so that stored findings are still recognised
+    known_as: str = ""
     category: str | None = None
     cwe: str | None = None
     remediation: str | None = None
@@ -53,7 +55,9 @@ class FindingData:
 
     def fingerprint(self) -> str:
         # Paths, queries and parameter names can differ by case alone
-        identity = f"{(self.key or self.title).strip()}\n{normal_target(self.target)}"
+        identity = (
+            f"{(self.key or self.title).strip()}\n{normal_target(self.known_as or self.target)}"
+        )
         return hashlib.sha256(identity.encode()).hexdigest()
 
 
@@ -223,6 +227,14 @@ def _join(host: str, path: str) -> str:
     return path if "://" in path else host
 
 
+def with_port(target: str) -> dict[str, str]:
+    """The target for "address:port". An IPv6 address needs brackets to keep the two apart."""
+    address, _, port = target.rpartition(":")
+    if ":" not in address:
+        return {"target": target}
+    return {"target": f"[{address.strip('[]')}]:{port}", "known_as": target}
+
+
 def _nuclei(item: dict, target: str) -> FindingData:
     return FindingData(
         title=item.get("name") or item.get("template_id") or "",
@@ -255,7 +267,7 @@ def _testssl(item: dict, target: str) -> FindingData | None:
     host = (item.get("ip") or target).split("/")[0]
     return FindingData(
         title=f"TLS: {item.get('id', '')}: {item.get('finding', '')}",
-        target=f"{host}:{item.get('port') or 443}",
+        **with_port(f"{host}:{item.get('port') or 443}"),
         key=f"testssl:{item.get('id', '')}",
         category="tls",
         cwe=item.get("cwe"),
@@ -278,7 +290,7 @@ def _sslyze(item: dict, target: str) -> FindingData | None:
         title = f"TLS weakness: {str(item.get('name', '')).replace('_', ' ')}"
     return FindingData(
         title=title,
-        target=item.get("host") or target,
+        **(with_port(item["host"]) if item.get("host") else {"target": target}),
         severity=item.get("severity") or "info",
         description=item.get("detail") or "",
         category="tls",
@@ -311,7 +323,7 @@ def _zap(item: dict, target: str) -> FindingData:
 
 
 def _smb(item: dict, target: str) -> FindingData | None:
-    host = item.get("host") or item.get("ip") or target
+    place = {"target": item.get("host") or item.get("ip") or target}
     kind, detail = item.get("type"), str(item.get("detail") or "")
     if kind == "smb_share":
         if item.get("severity") == "info":
@@ -332,10 +344,10 @@ def _smb(item: dict, target: str) -> FindingData | None:
             "as administrator" if item.get("admin") else "accepted"
         )
         detail = str(item.get("result") or "")
-        host = f"{item.get('ip')}:{item.get('port')}"
+        place = with_port(f"{item.get('ip')}:{item.get('port')}")
     else:
         return None
-    return FindingData(title=title, target=host, description=detail, category="network")
+    return FindingData(title=title, **place, description=detail, category="network")
 
 
 def _cloud(item: dict, target: str) -> FindingData:
@@ -472,6 +484,7 @@ async def save_findings(
             "severity": f.severity,
             "status": FindingStatus.suggested.value,
             "affected_target": clean(f.target)[:512],
+            "host": "" if f.category == "cloud" else host_of(clean(f.target)[:512]),
             "category": f.category,
             "cwe": f.cwe,
             "remediation": clean(f.remediation),

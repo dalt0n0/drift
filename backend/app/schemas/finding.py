@@ -79,6 +79,7 @@ class FindingResponse(BaseModel):
     cisa_kev: bool
     attack_technique_ids: list[str]
     affected_target: str
+    host: str
     evidence: dict[str, Any]
     status: FindingStatus
     discovered_by: str
@@ -113,6 +114,12 @@ class FindingMergeRequest(BaseModel):
     duplicate_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=100)
 
 
+class HostCount(BaseModel):
+    host: str  # empty for findings that belong to no single host
+    count: int
+    worst: FindingSeverity
+
+
 class FindingListResponse(BaseModel):
     findings: list[FindingResponse]
     total: int
@@ -120,6 +127,8 @@ class FindingListResponse(BaseModel):
     pages: int
     by_severity: dict[str, int]
     by_status: dict[str, int]
+    by_host: list[HostCount]
+    hosts: int
 
 
 # ---------------------------------------------------------------------------

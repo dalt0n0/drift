@@ -21,6 +21,7 @@ from app.services.results import (
     _service,
     _url,
     assets_from,
+    with_port,
 )
 
 
@@ -123,7 +124,7 @@ def _nessus(root) -> tuple[list[AssetData], list[FindingData]]:
             findings.append(
                 FindingData(
                     title=item.get("pluginName", ""),
-                    target=f"{name}:{port}" if port != "0" else name,
+                    **(with_port(f"{name}:{port}") if port != "0" else {"target": name}),
                     severity=severity,
                     description=_text(item, "description") or _text(item, "synopsis"),
                     key=f"nessus:{item.get('pluginID')}",

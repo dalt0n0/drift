@@ -39,7 +39,8 @@ export function useRunStream(runId: string, status: Run['status'] | undefined) {
           last = fresh.at(-1)?.id ?? last
           setEvents(old => [...old, ...fresh].slice(-KEEP))
         } else {
-          client.setQueryData(['run', runId], (old: Run | undefined) => ({ ...old, ...message.run }))
+          // Another screen may show the output without having loaded the run
+          client.setQueryData(['run', runId], (old: Run | undefined) => old && { ...old, ...message.run })
           ended = message.run.status !== 'pending' && message.run.status !== 'running'
         }
       }
