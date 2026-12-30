@@ -1,4 +1,4 @@
-# SOC 2 Controls Mapping
+# SOC 2 mapping
 
 How Drift's features relate to the SOC 2 Trust Services Criteria (TSC). This is not an audit or a certification.
 
@@ -7,15 +7,15 @@ How Drift's features relate to the SOC 2 Trust Services Criteria (TSC). This is 
 ### CC6.1 - Access Control Policies
 - **Implementation**: Role-based access control (RBAC) with 5 tiers (admin/lead/tester/viewer/client_readonly)
 - **Code**: `backend/app/core/permissions.py` - `Role` IntEnum, `require_role()`
-- **Enforcement**: Every endpoint calls `require_role()`, and `core/access.py` limits people to their engagements. `tests/test_access.py` checks every route
+- **Enforcement**: Endpoints call `require_role()`, and `core/access.py` limits people to their engagements. `tests/test_access.py` checks every route against every role
 
 ### CC6.2 - Authentication
-- **Implementation**: Argon2id password hashing (64MB RAM, 3 iterations, 4 lanes); JWT access tokens (15min); rotating refresh tokens (SHA-256 stored in httpOnly Secure SameSite=Strict cookie); TOTP MFA (RFC 6238)
+- **Implementation**: Argon2id password hashing (64MB RAM, 3 iterations, 4 lanes); JWT access tokens (15min); rotating refresh tokens (`HttpOnly`, `Secure`, `SameSite=Strict` cookie; only a SHA-256 hash is stored); TOTP MFA (RFC 6238)
 - **Code**: `backend/app/core/security.py`, `backend/app/routers/auth.py`
-- **Brute force**: 5 failures/15min lockout; same error for unknown user vs wrong password
+- **Brute force**: 5 failures lock the username for 15 minutes; same error for unknown user vs wrong password
 
 ### CC6.3 - Access Restrictions
-- **Implementation**: API endpoints return HTTP 403 if caller's role < minimum required
+- **Implementation**: The API answers 403 if the role is too low, and 404 for engagements the person has no access to
 - **Code**: `backend/app/core/permissions.py`, `backend/app/core/access.py`
 
 ## CC7 - System Operations
@@ -37,7 +37,7 @@ How Drift's features relate to the SOC 2 Trust Services Criteria (TSC). This is 
 ## CC9 - Risk Mitigation
 
 ### CC9.1 - Risk Mitigation
-- **Implementation**: Rate limiting (300 requests a minute per endpoint and address, 10 for login); brute-force lockout; CORS; CSP; HSTS; non-root containers; dependency scanning (Bandit, pip-audit, npm audit, Trivy in CI)
+- **Implementation**: Rate limiting (300 requests a minute per endpoint and address, 10 for login); brute-force lockout; CORS; CSP and HSTS on API answers; API, worker and tools run as a normal user; dependency scanning (Bandit, pip-audit, npm audit, Trivy in CI)
 - **Code**: `backend/app/core/middleware.py`, `backend/app/routers/auth.py`, `.github/workflows/ci.yml`
 
 ## CC1-CC5 - Organization and Risk Assessment
@@ -45,4 +45,4 @@ How Drift's features relate to the SOC 2 Trust Services Criteria (TSC). This is 
 These controls (governance, risk assessment, vendor management) are organizational processes. Technical implementations that support them:
 - **CC1**: `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE`
 - **CC3**: `THREAT_MODEL.md` - documented threat model
-- **CC4/CC5**: `SECURITY.md` - vulnerability disclosure, dependency scanning in CI
+- **CC4/CC5**: `SECURITY.md` - vulnerability disclosure; dependency scanning in CI. Known gaps are marked *Open* in `THREAT_MODEL.md`

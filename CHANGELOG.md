@@ -50,6 +50,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - A `url` scope item no longer authorizes the whole host. Add a `domain` or `ip` item for that
 - Cancelling a run stops it before the next tool, and it stays cancelled
 - Unknown run parameters, including `flags`, are rejected. `flags` never had any effect
+- The documentation was checked against the code and rewritten. Setup, usage, tools and the API have their own pages in `docs/`, and `LICENSE` contains the full text of the AGPL
 
 ### Removed
 - Celery, and the `workers/` folder
@@ -110,16 +111,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - `readOnlyRootFilesystem: true` on all Kubernetes containers; `emptyDir` for `/tmp`
 - Kali base image apt bootstrap fixed: wipe mirror lists, bootstrap `ca-certificates` before enabling SSL peer verification, lock to `kali.download` with redirect blocking
 - `libpcap-dev` + `gcc` added for CGO naabu/gopacket build
-
----
-
-## [Unreleased]
-
-- E2E test suite against OWASP Juice Shop and DVWA
-- Scheduled scan support (CronJob-driven engagements)
-- Nuclei custom template upload via API
-- SARIF export for finding reports
-- Slack / webhook notification channels
 
 [0.1.0]: https://github.com/dalt0n0/drift/releases/tag/v0.1.0
 [Unreleased]: https://github.com/dalt0n0/drift/compare/v0.1.0...HEAD
