@@ -48,7 +48,7 @@ npm run e2e     # browser tests against the real API and worker
 
 CI runs these too, along with `bandit -r app -ll`, `pip-audit`, `npm audit`, Trivy and a search for secrets. If that search stops on something harmless, add `pragma: allowlist secret` to its line.
 
-The tests never start a scanner. `scripts/run-e2e.sh` was meant to test against real ones, but does not work at the moment: its targets are on `localhost`, which Drift always blocks.
+The tests never start a scanner. How Drift reads their output is tested with recorded output in `backend/tests/recorded`. The browser tests use the built UI with the security headers from `clients/ts/nginx.conf`.
 
 ## Rules
 

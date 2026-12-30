@@ -41,7 +41,7 @@ The [threat model](THREAT_MODEL.md) lists what these do not cover.
 ### Transport Security
 - TLS is up to your reverse proxy
 - HSTS (1 year) on API answers in production
-- `X-Frame-Options`, `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` on API answers. The UI's pages come without them, so [add them in your proxy](docs/setup.md#production)
+- `X-Frame-Options`, `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` on the UI's pages and on API answers. Pages only run the UI's own scripts
 
 ### Secrets Management
 - All secrets via environment variables

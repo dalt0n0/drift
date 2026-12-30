@@ -18,8 +18,8 @@ This document covers Drift itself, not the systems that are tested with it. **Op
 |--------|-----------|
 | Brute force login | 5 failures lock the username for 15 minutes, from any address; 10 logins a minute per address. **Open:** anyone who knows a username can keep it locked |
 | Credential stuffing | Same lockout + Argon2id (slow hash, 64MB memory) |
-| Token theft (XSS) | `HttpOnly` refresh cookie; access tokens last 15 minutes. **Open:** the UI keeps the access token in `localStorage`, where a script could read it, and its pages are served without a Content-Security-Policy |
-| Clickjacking | API answers forbid framing. **Open:** the UI's pages do not, unless your reverse proxy adds the header |
+| Token theft (XSS) | `HttpOnly` refresh cookie; access tokens last 15 minutes; the pages' Content-Security-Policy only allows the UI's own scripts. **Open:** the UI keeps the access token in `localStorage`, where a script that gets past that could read it |
+| Clickjacking | The UI's pages and API answers forbid framing |
 | Session fixation | New refresh token on every rotation; old token immediately revoked |
 | MFA bypass | TOTP required before token issuance; secret AES-256-GCM encrypted |
 
@@ -59,7 +59,7 @@ This document covers Drift itself, not the systems that are tested with it. **Op
 | Container escape | The API, worker and tools run as a normal user with `no-new-privileges`; the tools container also drops all capabilities except `NET_RAW` and `NET_ADMIN`. **Open:** the UI and MinIO containers start as root |
 | Docker socket (root on the host) | Only the worker has it, and it serves no requests. **Open:** a compromised worker owns the host |
 | Testing outside the scope | Checked at request time and before each tool, with resolved addresses. **Open:** a tool may follow redirects or resolve a name again |
-| Contact before authorization | Intrusive tools need a confirmed letter. **Open:** `httpx`, `katana`, `sslyze` and `testssl` do not count as intrusive but contact the target, and `katana` fills in forms |
+| Contact before authorization | Intrusive tools need a confirmed letter. **Open:** `httpx`, `katana`, `sslyze` and `testssl` do not count as intrusive but contact the target. `katana` follows links and does not fill in forms |
 | Network lateral movement | PostgreSQL and Redis on an internal Docker network; the tools container on another |
 | Supply chain | Pinned dependencies, and pinned actions in the main CI workflow; Trivy and Grype in CI; images signed with cosign. **Open:** the tools image installs the newest versions, and some downloads are not verified |
 | Dependency vulnerability | pip-audit, npm audit, Bandit and Trivy in CI |

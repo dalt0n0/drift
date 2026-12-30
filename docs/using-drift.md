@@ -17,11 +17,12 @@ Until the letter is confirmed, only tools that are not intrusive run. Some of th
 | You enter | It covers |
 |---|---|
 | `example.com` | The domain and all its subdomains |
-| `*.example.com` | The same as `example.com`, **including the domain itself**. To leave that out, list the subdomains you may test one by one |
+| `*.example.com` | All subdomains, but **not `example.com` itself**. Add that on its own line if you may test it too. After `!`, it excludes the domain itself as well |
 | `203.0.113.7` | One address |
 | `203.0.113.0/24` | A range |
 | `https://example.com/shop` | That address and the paths below it, not the rest of the host |
 
+- To scan everything under `*.example.com`, enter it as the target of the scan. Drift looks its subdomains up in public sources and tests those, so include a tool that finds them, such as `subfinder`.
 - An exclusion always wins. A range that contains an excluded address is refused as a whole.
 - Targets are checked when you request a scan and again before each tool starts. The addresses that a hostname resolves to are checked against the blocked ranges below.
 - **Not covered:** a tool resolves hostnames again itself, and may follow links or redirects. If you need a hard guarantee, put an egress firewall on the tools container.
