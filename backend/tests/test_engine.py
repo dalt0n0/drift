@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.core.security import create_access_token
 from app.core.websocket import _follow
@@ -94,6 +94,24 @@ async def test_steps_build_on_each_other_within_scope(db, engagement, tools):
     assert finding.remediation == "Block it."
     text = " ".join(await db.scalars(select(RunEvent.text).order_by(RunEvent.id)))
     assert "Left out 2 discovered target(s)" in text
+
+
+@pytest.mark.parametrize("domain_too", [False, True])
+async def test_wildcard_scan_leaves_the_domain_itself_alone(db, engagement, tools, domain_too):
+    outputs, calls = tools
+    await db.execute(delete(ScopeItem))
+    db.add(ScopeItem(engagement_id=engagement.id, type="wildcard", value="*.example.com"))
+    if domain_too:
+        db.add(ScopeItem(engagement_id=engagement.id, type="domain", value="example.com"))
+    outputs["subfinder"] = "\n".join(
+        json.dumps({"host": h}) for h in ("example.com", "www.example.com")
+    )
+    run = await _queue(db, engagement, ["subfinder", "httpx"], target="*.example.com")
+    assert await run_next()
+    await db.refresh(run)
+    assert (run.status, run.error_message) == ("completed", None)
+    assert calls[0][0][-1] == "example.com"  # only looked up in public sources
+    assert calls[1][1].split() == [*(["example.com"] if domain_too else []), "www.example.com"]
 
 
 async def test_same_scan_twice_adds_no_duplicates(db, engagement, tools):

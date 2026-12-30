@@ -420,6 +420,12 @@ async def _targets(
             base = scope.check(target).host
         except ScopeViolationError:
             pass  # the scope guard refuses it, with the reason
+    if form != "domain" and target.strip().startswith("*."):
+        try:
+            base = scope.check_contact(target).host
+        except ScopeViolationError as e:
+            base = ""  # its subdomains may still be tested, once they are known
+            log.add("status", f"{e.target} itself is left out: {e.reason}.", manifest.name)
     if not chain or form == "domain":
         if form == "url" and base and "://" not in base:
             base = _as_url(base, scope, log, manifest.name)

@@ -22,7 +22,9 @@ class PluginManifest:
     rate_limit: int = 0  # max concurrent executions (0 = unlimited)
     timeout_seconds: int = 300  # default timeout
     safe_mode_allowed: bool = True  # can run in safe (non-intrusive) mode
-    # What it takes: "domain", "host" (a name or address), "url", or "any" of them
+    # What it takes: "domain", "host" (a name or address), "url", or "any" of them.
+    # "domain" is only for tools that look it up in public sources: they get the base
+    # domain of a wildcard, which the scope does not allow anyone to contact.
     target_form: str = "any"
     multi_target: bool = False  # one command can take several targets
     addresses_only: bool = False  # give it the addresses of a host instead of its name

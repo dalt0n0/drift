@@ -127,9 +127,22 @@ class ScopePolicy:
             raise ScopeViolationError(raw, "it is not in the engagement scope")
         return target
 
-    async def authorize(self, raw: str) -> str:
-        """Fully check a target and return the exact value to give the tool."""
+    def check_contact(self, raw: str) -> Target:
+        """Like ``check``, for tools that contact the target itself.
+
+        They cannot test "*.example.com", only the domain itself, which the wildcard
+        does not authorise.
+        """
         target = self.check(raw)
+        return self.check(target.host) if target.kind == "wildcard" else target
+
+    async def authorize(self, raw: str, lookup_only: bool = False) -> str:
+        """Fully check a target and return the exact value to give the tool.
+
+        ``lookup_only`` is for tools that look a domain up in public sources. They may
+        have the base domain of a wildcard to find its subdomains.
+        """
+        target = self.check(raw) if lookup_only else self.check_contact(raw)
         if target.network is None:
             await self._check_resolved_addresses(raw, target)
         if target.kind == "wildcard":
@@ -138,7 +151,7 @@ class ScopePolicy:
 
     async def authorize_addresses(self, raw: str) -> list[str]:
         """Like ``authorize``, for tools that take addresses but no names."""
-        target = self.check(raw)
+        target = self.check_contact(raw)
         if target.network is not None:
             return [target.host]
         addresses = await self._check_resolved_addresses(raw, target)
@@ -213,7 +226,8 @@ def scope_guard(func):
                 elif getattr(self.manifest, "addresses_only", False):
                     allowed.extend(await scope.authorize_addresses(raw))
                 else:
-                    allowed.append(await scope.authorize(raw))
+                    lookup_only = getattr(self.manifest, "target_form", "any") == "domain"
+                    allowed.append(await scope.authorize(raw, lookup_only))
             except ScopeViolationError as e:
                 logger.warning("scope_guard.rejected", plugin=name, target=raw, reason=e.reason)
                 if publish:
