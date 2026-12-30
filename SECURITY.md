@@ -1,16 +1,18 @@
-# Security Policy
+# Security policy
 
-## Reporting Vulnerabilities
+## Report a vulnerability
 
-**Do not open public issues for security vulnerabilities.**
-
-Email: security@Driftsec.io (or open a GitHub Security Advisory)
-
-Include: description, reproduction steps, impact assessment, suggested fix.
+**Do not open a public issue for a vulnerability.** [Report it privately on GitHub](https://github.com/dalt0n0/drift/security/advisories/new) (you need a GitHub account) with a description, the steps to reproduce it, its impact and, if you have one, a fix.
 
 We will respond within 72 hours and aim to patch within 14 days.
 
-## Security Controls
+## Supported versions
+
+Fixes go to `main` only. Do not use the release v0.1.0: many of the fixes in the [changelog](CHANGELOG.md) came after it.
+
+## Controls
+
+The [threat model](THREAT_MODEL.md) lists what these do not cover.
 
 ### Authentication
 - Argon2id (time=3, mem=64MB, par=4) password hashing
@@ -21,13 +23,13 @@ We will respond within 72 hours and aim to patch within 14 days.
 
 ### Authorization
 - 5-tier RBAC: admin > lead > tester > viewer > client_readonly
-- Every endpoint declares minimum role; people only reach engagements they own or were added to
+- A test checks every endpoint against every role; people only reach engagements they own or were added to
 - Users cannot escalate their own role
 
 ### Brute Force Protection
-- 5 failed attempts per username+IP in 15 minutes → lockout
+- 5 failed attempts within 15 minutes lock the username, from any address
 - Same error message for unknown user vs wrong password (no enumeration)
-- Rate limits per address: 300 requests a minute per endpoint, 10 for login
+- Rate limits per address: 300 requests a minute per endpoint, 20 for scans, 10 for login
 
 ### Audit Log
 - Hash-chained (SHA-256 of previous entry's canonical JSON)
@@ -38,10 +40,8 @@ We will respond within 72 hours and aim to patch within 14 days.
 
 ### Transport Security
 - TLS is up to your reverse proxy
-- HSTS (1 year, includeSubDomains, preload) in production
-- X-Frame-Options: DENY
-- Content-Security-Policy
-- Referrer-Policy: strict-origin-when-cross-origin
+- HSTS (1 year) on API answers in production
+- `X-Frame-Options`, `Content-Security-Policy`, `X-Content-Type-Options` and `Referrer-Policy` on API answers. The UI's pages come without them, so [add them in your proxy](docs/setup.md#production)
 
 ### Secrets Management
 - All secrets via environment variables
@@ -49,6 +49,6 @@ We will respond within 72 hours and aim to patch within 14 days.
 - Never logged. Stored credentials are shown to testers on request only, which is audited
 
 ### Container Security
-- Non-root user (drift, uid 1000)
-- Multi-stage Docker build
-- Trivy scan in CI
+- The API, worker and tools run as a normal user (uid 1000). The UI and MinIO containers start as root
+- Only the worker has the Docker socket
+- Trivy scans the repository in CI, and Grype the published API image
