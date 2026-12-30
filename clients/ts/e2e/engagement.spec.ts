@@ -4,10 +4,15 @@ import { expect, test, type Browser, type Page } from '@playwright/test'
 const PASSWORD = 'Ui-Test-Password-1' // pragma: allowlist secret
 const TITLE = 'External test'
 
+// What the pages tried to load or run against their Content-Security-Policy
+const blocked: string[] = []
+test.afterEach(() => expect(blocked).toEqual([]))
+
 async function signIn(browser: Browser, username: string): Promise<Page> {
   const page = await (await browser.newContext()).newPage()
   // Anything the page logs as an error is a bug
   page.on('pageerror', error => { throw error })
+  page.on('console', message => { if (/Content Security Policy/.test(message.text())) blocked.push(message.text()) })
   await page.goto('/')
   await page.getByLabel('Username').fill(username)
   await page.getByLabel('Password').fill(PASSWORD)
@@ -111,6 +116,23 @@ test('from a new engagement to the report the client downloads', async ({ browse
     await client.goto(address)
     await expect(client.getByText('Page not found')).toBeVisible()
   })
+})
+
+test('pages have security headers, and the preview keeps its styles', async ({ browser, request }) => {
+  for (const path of ['/', '/login', '/e/1/report']) {
+    const headers = (await request.get(path)).headers()
+    expect(headers['content-security-policy'], path).toContain("script-src 'self';")
+    expect(headers['x-frame-options'], path).toBe('DENY')
+    expect(headers['x-content-type-options'], path).toBe('nosniff')
+    expect(headers['referrer-policy'], path).toBe('strict-origin-when-cross-origin')
+  }
+  const page = await signIn(browser, 'tess')
+  await page.getByRole('link', { name: TITLE }).click()
+  await page.goto(page.url().replace(/\/\w+$/, '/report'))
+  await page.getByRole('button', { name: 'Preview' }).click()
+  const title = page.frameLocator('iframe').locator('.cover-title')
+  await expect(title).toHaveCSS('font-weight', '700')
+  await expect(title).toHaveCSS('color', 'rgb(15, 23, 42)')
 })
 
 test('the vault, the audit log and signing out', async ({ browser }) => {

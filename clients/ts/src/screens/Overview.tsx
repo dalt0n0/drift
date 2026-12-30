@@ -250,7 +250,7 @@ function Scope({ engagement: e, query }: { engagement: Engagement; query: Return
       </Pending>
       {edit && (
         <form className="stack tight" onSubmit={ev => { ev.preventDefault(); add.mutate(undefined, { onSuccess: () => setText('') }) }}>
-          <Field label="Add targets" hint="One per line: a domain, *.domain, IP address, range such as 203.0.113.0/24, or URL. Put ! in front of anything that must never be tested.">
+          <Field label="Add targets" hint="One per line: a domain, *.domain for its subdomains only, IP address, range such as 203.0.113.0/24, or URL. Put ! in front of anything that must never be tested.">
             <Textarea className="input mono" value={text} onChange={setText} rows={3} placeholder={'example.com\n*.example.com\n!payments.example.com'} />
           </Field>
           <ErrorNotice error={add.error} />

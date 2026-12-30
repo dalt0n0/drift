@@ -109,7 +109,7 @@ ALLOWED_ORIGINS=https://drift.example.com
 
 1. Put a reverse proxy with a valid certificate in front of port 3000. It must pass WebSockets on (`/ws/`) and allow uploads of 60 MB. **Over plain HTTP, `ENVIRONMENT=production` breaks staying signed in.**
 2. Add the proxy's address to `TRUSTED_PROXIES`, after `172.16.0.0/12`. Otherwise everyone shares one rate limit, and the audit log shows the proxy's address.
-3. Let the proxy add `X-Frame-Options: DENY` and `Strict-Transport-Security` to the pages. Drift itself only sends them with API responses.
+3. Let the proxy add `Strict-Transport-Security` to the pages. Drift itself only sends it with API responses. The other security headers are there already.
 4. Block port 3000 for everyone but the proxy. Docker opens it on all addresses, and may bypass the host's own firewall. Ports 8000 and 9001 are only open on the machine itself.
 5. Keep Drift off the public internet if you can, for example behind a VPN. It holds the weaknesses and logins of your clients.
 6. Give Drift a machine of its own. The worker controls Docker, which amounts to root on the host.

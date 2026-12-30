@@ -49,7 +49,16 @@ def allowed(p: ScopePolicy, target: str) -> bool:
         ("example.com", "https://sub.example.com/a?b=1", True),
         ("example.com", "example.com:8443", True),
         ("*.example.com", "sub.example.com", True),
+        ("*.example.com", "a.b.example.com", True),
+        ("*.example.com", "https://sub.example.com/a", True),
         ("*.example.com", "*.example.com", True),
+        ("*.example.com", "*.sub.example.com", True),
+        # a wildcard covers the subdomains only
+        ("*.example.com", "example.com", False),
+        ("*.example.com", "https://example.com/", False),
+        ("*.example.com", "example.com:8443", False),
+        ("*.example.com", "notexample.com", False),
+        ("*.sub.example.com", "*.example.com", False),
         ("*.example.com", "other.com", False),
         # a URL covers only itself and what is below it
         ("https://app.example.com/v1", "https://app.example.com/v1/users", True),
@@ -72,6 +81,10 @@ def test_scope_matching(scope, target, expected):
         ("example.com", "internal.example.com", "internal.example.com", False),
         ("example.com", "internal.example.com", "https://a.internal.example.com/", False),
         ("example.com", "internal.example.com", "other.example.com", True),
+        # an excluded wildcard covers the domain itself too
+        ("example.com", "*.internal.example.com", "internal.example.com", False),
+        ("example.com", "*.internal.example.com", "a.internal.example.com", False),
+        ("*.example.com", "*.example.com", "a.example.com", False),
         ("203.0.113.0/24", "203.0.113.100", "203.0.113.100", False),
         ("203.0.113.0/24", "203.0.113.100", "203.0.113.50", True),
         # a range that contains an excluded address cannot be scanned as a whole
@@ -157,16 +170,21 @@ async def test_dns_failure_is_rejected_but_missing_record_is_not(monkeypatch):
         await policy("example.com").authorize("example.com")
 
 
-async def test_wildcard_target_becomes_its_base_domain():
-    assert await policy("*.example.com").authorize("*.example.com") == "example.com"
+async def test_only_lookups_get_the_base_domain_of_a_wildcard():
+    only_subdomains = policy("*.example.com")
+    assert await only_subdomains.authorize("*.example.com", lookup_only=True) == "example.com"
+    for contact in (only_subdomains.authorize, only_subdomains.authorize_addresses):
+        with pytest.raises(ScopeViolationError, match="not in the engagement scope"):
+            await contact("*.example.com")
+    assert await policy("example.com").authorize("*.example.com") == "example.com"
 
 
 # ── The decorator ─────────────────────────────────────────────────────────────
 
 
 class FakePlugin:
-    def __init__(self, name: str = "nmap"):
-        self.manifest = SimpleNamespace(name=name)
+    def __init__(self, name: str = "nmap", target_form: str = "host"):
+        self.manifest = SimpleNamespace(name=name, target_form=target_form)
         self.ran_with: list[str] | None = None
 
     @scope_guard
@@ -195,6 +213,15 @@ async def test_plugin_gets_only_allowed_targets_in_canonical_form():
         {"targets": ["EXAMPLE.com.", "other.com", "--script=x"]}, "run", scope=policy("example.com")
     )
     assert plugin.ran_with == ["example.com"]
+
+
+async def test_tools_that_contact_the_target_refuse_the_base_domain_of_a_wildcard():
+    scope = policy("*.example.com")
+    scanner, lookup = FakePlugin(), FakePlugin("subfinder", "domain")
+    result = await scanner.run({"targets": ["*.example.com"]}, "run", scope=scope)
+    assert (result["status"], scanner.ran_with) == ("skipped", None)
+    await lookup.run({"targets": ["*.example.com"]}, "run", scope=scope)
+    assert lookup.ran_with == ["example.com"]
 
 
 async def test_username_tools_accept_only_usernames():

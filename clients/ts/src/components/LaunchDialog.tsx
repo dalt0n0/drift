@@ -45,7 +45,7 @@ export default function LaunchDialog({ engagement, onClose }: { engagement: Enga
   })
   const launch = useAction(() => createRun(engagement.id, request), ['runs', engagement.id], ['engagements'])
   const blocked = [...(plan.data?.problems ?? []), ...(safe ? [] : plan.data?.authorization_issues ?? [])]
-  const targets = scope.data?.filter(s => !s.is_excluded && s.type !== 'wildcard' && s.type !== 'cidr') ?? []
+  const targets = scope.data?.filter(s => !s.is_excluded && s.type !== 'cidr') ?? []
 
   return (
     <FormDialog
@@ -54,7 +54,7 @@ export default function LaunchDialog({ engagement, onClose }: { engagement: Enga
       onSubmit={async () => { const run = await launch.mutateAsync(undefined); navigate(`/e/${engagement.id}/scans/${run.id}`) }}
     >
       <Pending query={modules}>
-        <Field label="Target" hint="A domain, address or URL inside the scope.">
+        <Field label="Target" hint="A domain, address or URL inside the scope. *.example.com finds the subdomains and tests those.">
           <Input value={target} onChange={setTarget} list="targets" className="input mono" required autoFocus />
         </Field>
         <datalist id="targets">{targets.map(s => <option key={s.id} value={s.value} />)}</datalist>

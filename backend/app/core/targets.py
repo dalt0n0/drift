@@ -260,7 +260,8 @@ def scope_covers(scope: Target, target: Target) -> bool:
     """True if ``target`` lies entirely inside the scope item.
 
     A URL scope item authorises only that URL and what is below it. Testing the
-    whole host needs a domain or IP scope item.
+    whole host needs a domain or IP scope item. A wildcard authorises the subdomains,
+    but not the domain itself.
     """
     if scope.kind == "url":
         return (
@@ -275,11 +276,18 @@ def scope_covers(scope: Target, target: Target) -> bool:
             and target.network.version == scope.network.version
             and target.network.subnet_of(scope.network)
         )
-    return target.network is None and _is_same_or_subdomain(target.host, scope.host)
+    if target.network is not None:
+        return False
+    if scope.kind == "wildcard" and target.kind != "wildcard":
+        return target.host.endswith(f".{scope.host}")
+    return _is_same_or_subdomain(target.host, scope.host)
 
 
 def scope_overlaps(excluded: Target, target: Target) -> bool:
-    """True if testing ``target`` could touch the excluded item."""
+    """True if testing ``target`` could touch the excluded item.
+
+    Unlike in ``scope_covers``, a wildcard includes the domain itself here.
+    """
     if excluded.network is not None:
         if (
             target.network is None

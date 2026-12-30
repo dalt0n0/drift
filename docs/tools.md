@@ -26,7 +26,7 @@ These tools are not marked intrusive, so they run before the letter is confirmed
 | `sherlock` *(experimental)* | Looks for a username on public sites. Takes a username instead of a target | No |
 | `dnsx` | Resolves names | Only its DNS servers |
 | `httpx` | Finds live web servers and what they run | Yes |
-| `katana` | Crawls a site, and **fills in forms** it finds | Yes |
+| `katana` | Crawls a site by following links. It does not fill in forms | Yes |
 | `sslyze` | Checks TLS settings | Yes |
 | `testssl` | Checks TLS settings and known TLS weaknesses | Yes |
 

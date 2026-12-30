@@ -22,6 +22,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - The API no longer has the Docker socket. The tools container has no secrets
 - Client reports leave internal details out in every format; CSV exports escape formulas; PDF rendering cannot fetch URLs
 - MFA cannot be set up again while it is on
+- The UI's pages have a Content-Security-Policy and may not be framed. Before, only API answers had security headers. The policy of the API no longer allows any scripts
+- `katana` no longer fills in and submits forms. It could do so before the authorization letter was confirmed
 
 ### Added
 - Scan worker with a durable queue: runs survive restarts, and can be stopped, continued and repeated
@@ -46,13 +48,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - The WebSocket address is `/ws/runs/{run_id}`, with the token as a subprotocol
 - The UI was rebuilt. Each engagement and finding has its own address
 - **Action needed for internal tests:** `ALLOW_RFC1918=true` is no longer enough. A lead must also allow private targets on each engagement. Run `alembic upgrade head`
+- **Action needed:** the scope item `*.example.com` no longer covers `example.com` itself, only its subdomains. Engagements that relied on it need `example.com` as an item of its own, if the client allows testing it. Exclusions still cover both
 - **Action needed behind a proxy:** set `TRUSTED_PROXIES` to your proxy's address
 - A `url` scope item no longer authorizes the whole host. Add a `domain` or `ip` item for that
 - Cancelling a run stops it before the next tool, and it stays cancelled
 - Unknown run parameters, including `flags`, are rejected. `flags` never had any effect
 - The documentation was checked against the code and rewritten. Setup, usage, tools and the API have their own pages in `docs/`, and `LICENSE` contains the full text of the AGPL
 
+### Fixed
+- The API documentation at `/api/docs` stayed empty, because the security policy blocked it
+
 ### Removed
+- `scripts/run-e2e.sh` with its tests and Compose files. It scanned `localhost`, which Drift always blocks
 - Celery, and the `workers/` folder
 - Placeholder vault screen, notifications and activity panel, which showed placeholder data
 
