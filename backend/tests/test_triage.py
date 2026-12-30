@@ -12,7 +12,9 @@ from app.models import EngagementRun, Finding
 from app.models.audit import AuditEntry
 from app.models.finding import host_of
 from app.plugins.tool_runner import ToolResult
+from app.routers.findings import _retest_target
 from app.services import importers, reporting
+from app.services.results import FindingData, findings_from
 from app.services.run_executor import run_next
 
 from .conftest import _create_user
@@ -94,7 +96,7 @@ async def test_filter_and_bulk_triage(api, db, engagement):
     ("target", "host"),
     [
         ("https://Shop.example.com:8443/a?b=http://other.example", "shop.example.com"),
-        ("http://user:pw@example.com/", "example.com"),
+        ("http://user:pw@example.com/", "example.com"),  # pragma: allowlist secret
         ("http://[2001:DB8::1]:8080/x", "2001:db8::1"),
         ("[2001:db8::1]:443", "2001:db8::1"),
         ("2001:0db8:0::1", "2001:db8::1"),
@@ -112,6 +114,34 @@ async def test_filter_and_bulk_triage(api, db, engagement):
 )
 def test_host_of_an_affected_target(target, host):
     assert host_of(target) == host
+
+
+@pytest.mark.parametrize(
+    ("tool", "item"),
+    [
+        ("testssl", {"id": "BEAST", "ip": "2001:db8::1/2001:db8::1", "port": "443"}),
+        ("sslyze", {"type": "vulnerability", "name": "robot", "host": "2001:db8::1:443"}),
+        ("netexec", {"type": "netexec_result", "ip": "2001:db8::1", "port": 443}),
+    ],
+)
+def test_ipv6_service_belongs_to_its_address(tool, item):
+    [finding] = findings_from(tool, {"findings": [item | {"severity": "high"}]}, "")
+    assert (finding.target, host_of(finding.target)) == ("[2001:db8::1]:443", "2001:db8::1")
+    # Findings stored before the brackets are still the same issue
+    before = FindingData(title=finding.title, key=finding.key, target="2001:db8::1:443")
+    assert finding.fingerprint() == before.fingerprint()
+    assert _retest_target("testssl", finding.target, "other") == "2001:db8::1"
+
+
+def test_ipv6_service_from_nessus():
+    report = (
+        '<NessusClientData_v2><Report><ReportHost name="2001:db8::1">'
+        '<ReportItem port="443" severity="2" pluginID="1" pluginName="Old TLS"/>'
+        '<ReportItem port="0" severity="2" pluginID="2" pluginName="Old kernel"/>'
+        "</ReportHost></Report></NessusClientData_v2>"
+    )
+    _, _, findings = importers.read(report.encode())
+    assert [f.target for f in findings] == ["[2001:db8::1]:443", "2001:db8::1"]
 
 
 async def test_findings_are_counted_and_filtered_by_host(api, db, engagement):

@@ -466,6 +466,8 @@ def _retest_target(tool: str, affected: str, original: str) -> str:
     if "://" in affected:
         parts = urlsplit(affected)
         return f"{parts.scheme}://{parts.netloc}"
+    if bracketed := re.fullmatch(r"\[(.+)\](?::\d+)?", affected):
+        return bracketed[1]
     return re.sub(r":\d+$", "", affected) if affected.count(":") == 1 else affected
 
 

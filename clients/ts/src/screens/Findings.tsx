@@ -49,6 +49,7 @@ function Review() {
   const [search, setSearch] = useSearchParams()
   const [picked, setPicked] = useState<string[]>([])
   const [adding, setAdding] = useState(false)
+  // Merging or deleting ends this: undoing would bring a merged finding back
   const [last, setLast] = useState<Decision | null>(null)
   const tester = atLeast(user, 'tester')
   const run = useActiveRuns(e.id).data?.items.filter(r => r.status === 'running').at(-1)
@@ -182,7 +183,7 @@ function Review() {
               <label className="check small"><input type="checkbox" checked={mine} onChange={ev => update({ mine: ev.target.checked ? '1' : undefined })} />Assigned to me</label>
             </div>
           </div>
-          {picked.length > 0 && <BulkBar engagement={e} picked={picked} items={items} onDone={() => setPicked([])} onDecided={setLast} />}
+          {picked.length > 0 && <BulkBar engagement={e} picked={picked} items={items} onDone={() => setPicked([])} onDecided={setLast} onMerged={() => setLast(null)} />}
           <div className="findings-scroll">
             <Pending query={list}>
               {items.length === 0
@@ -195,7 +196,7 @@ function Review() {
         </section>
         <section key={findingId} className="detail" aria-label="Finding">
           {findingId
-            ? <Detail id={findingId} back={`/e/${e.id}/review?${search}`} onDecide={decide} busy={triage.isPending} error={triage.error ?? undo.error} />
+            ? <Detail id={findingId} back={`/e/${e.id}/review?${search}`} onDecide={decide} onDeleted={() => setLast(null)} busy={triage.isPending} error={triage.error ?? undo.error} />
             : <Empty icon="bug" title="Select a finding" />}
         </section>
       </div>
@@ -262,8 +263,8 @@ function Table({ items, current, path, picked, onPick }: {
   )
 }
 
-function BulkBar({ engagement: e, picked, items, onDone, onDecided }: {
-  engagement: Engagement; picked: string[]; items: Finding[]; onDone: () => void; onDecided: (decision: Decision) => void
+function BulkBar({ engagement: e, picked, items, onDone, onDecided, onMerged }: {
+  engagement: Engagement; picked: string[]; items: Finding[]; onDone: () => void; onDecided: (decision: Decision) => void; onMerged: () => void
 }) {
   const assignees = useAssignees(e)
   const [into, setInto] = useState<string | null>(null)
@@ -298,7 +299,7 @@ function BulkBar({ engagement: e, picked, items, onDone, onDecided }: {
       </div>
       <ErrorNotice error={change.error} />
       {into && (
-        <FormDialog title={`Merge ${picked.length} findings`} submit="Merge" onClose={() => setInto(null)} onSubmit={async () => { await merge.mutateAsync(into); onDone() }}>
+        <FormDialog title={`Merge ${picked.length} findings`} submit="Merge" onClose={() => setInto(null)} onSubmit={async () => { await merge.mutateAsync(into); onMerged(); onDone() }}>
           <Field label="Keep this one" hint="The others are marked as its duplicates and leave the report.">
             <Select value={into} onChange={setInto} options={Object.fromEntries(items.filter(f => picked.includes(f.id)).map(f => [f.id, `${f.title} (${f.affected_target})`]))} />
           </Field>
@@ -310,8 +311,8 @@ function BulkBar({ engagement: e, picked, items, onDone, onDecided }: {
 
 const RETESTS = { still_present: 'Still present', not_found: 'Not found again', inconclusive: 'No clear result' }
 
-function Detail({ id, back, onDecide, busy, error }: {
-  id: string; back: string; onDecide: (f: Finding, status: FindingStatus) => void; busy: boolean; error: unknown
+function Detail({ id, back, onDecide, onDeleted, busy, error }: {
+  id: string; back: string; onDecide: (f: Finding, status: FindingStatus) => void; onDeleted: () => void; busy: boolean; error: unknown
 }) {
   const { user, engagement: e } = useEngagement()
   const navigate = useNavigate()
@@ -363,7 +364,7 @@ function Detail({ id, back, onDecide, busy, error }: {
           {f.run_id && (
             <Button size="sm" icon="refresh" disabled={retest.isPending} onClick={() => retest.mutate(undefined, { onSuccess: run => navigate(`/e/${e.id}/scans/${run.id}`) })}>Retest</Button>
           )}
-          <ConfirmButton title="Delete finding" action="Delete" onConfirm={async () => { await remove.mutateAsync(undefined); navigate(back) }}
+          <ConfirmButton title="Delete finding" action="Delete" onConfirm={async () => { await remove.mutateAsync(undefined); onDeleted(); navigate(back) }}
             body={<>This deletes <strong>{f.title}</strong> with its evidence and cannot be undone. To keep a record, mark it as a false positive instead.</>} />
         </div>
       )}

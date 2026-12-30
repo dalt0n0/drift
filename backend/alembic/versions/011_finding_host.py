@@ -44,6 +44,22 @@ def upgrade() -> None:
     op.add_column('findings', sa.Column('host', sa.String(255), nullable=False, server_default=''))
     op.create_index('ix_findings_engagement_host', 'findings', ['engagement_id', 'host'])
     db = op.get_bind()
+    # These tools wrote IPv6 addresses without brackets, so the port looked like a part of them
+    joined = db.execute(sa.text(
+        "SELECT id, affected_target FROM findings WHERE affected_target LIKE '%:%:%'"
+        " AND evidence->>'plugin' IN ('testssl', 'sslyze', 'netexec', 'nessus')"
+    )).all()
+    split = []
+    for finding_id, target in joined:
+        address, _, port = target.rpartition(':')
+        try:
+            ip_address(address)
+        except ValueError:
+            continue
+        if port.isdigit():
+            split.append({'id': finding_id, 'target': f'[{address}]:{port}'})
+    if split:
+        db.execute(sa.text("UPDATE findings SET affected_target = :target WHERE id = :id"), split)
     targets = db.execute(sa.text(
         "SELECT DISTINCT affected_target FROM findings WHERE category IS DISTINCT FROM 'cloud'"
     )).scalars().all()

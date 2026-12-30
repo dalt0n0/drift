@@ -30,6 +30,7 @@ const answers: Record<string, unknown> = {
   '/engagements/e1/credentials': [],
   '/engagements/e1/findings': { findings: [finding('f1', 'First'), finding('f2', 'Second')], pages: 1, total: 2, by_severity: {}, by_status: { suggested: 2 }, by_host: [{ host: 'shop.example.com', count: 2, worst: 'high' }], hosts: 1 },
   '/engagements/e1/findings/bulk': [],
+  '/findings/f1/merge': finding('f1', 'First'),
   '/findings/f1': finding('f1', 'First'),
   '/findings/f2': finding('f2', 'Second'),
   '/users/': [],
@@ -139,6 +140,19 @@ it('takes the last decision back', async () => {
   await userEvent.keyboard('u')
   expect(await screen.findByRole('heading', { name: 'First' })).toBeTruthy()
   expect(requests.find(r => r.url.endsWith('/bulk'))?.body).toEqual({ ids: ['f1'], status: 'suggested' })
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('cannot undo a decision about a finding that was merged since', async () => {
+  open('/e/e1/review/f1?status=all')
+  await screen.findByRole('heading', { name: 'First' })
+  await userEvent.keyboard('f')
+  await screen.findByRole('button', { name: 'Undo' })
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
+  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Merge' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(requests.some(r => r.url === '/findings/f1/merge')).toBe(true)
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
 })
 

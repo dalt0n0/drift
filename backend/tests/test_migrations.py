@@ -16,12 +16,20 @@ from .conftest import _test_engine
 _OLD_FINDING = text(
     "INSERT INTO findings (id, engagement_id, title, description, severity, cve_ids, cisa_kev,"
     " attack_technique_ids, affected_target, evidence, status, discovered_by, deduplicated_from,"
-    " created_at, updated_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'Old', '', 'low', '{}', false, '{}',"
-    " 'https://shop.example.com:8443/a', '{}', 'open', '', '{}', now(), now())"
+    " created_at, updated_at) SELECT gen_random_uuid(), id, 'Old', '', 'low', '{}', false, '{}',"
+    " :target, CAST(:evidence AS jsonb), 'open', '', '{}', now(), now() FROM engagements"
 )
 
-# For this transaction. The findings need no engagement then
-_NO_FOREIGN_KEYS = text("SET LOCAL session_replication_role = replica")
+_OLD_USER = text(
+    "INSERT INTO users (id, username, email, full_name, hashed_password, role, is_active,"
+    " created_at, updated_at) VALUES (gen_random_uuid(), 'old', 'old@test.example', 'Old', '',"
+    " 'lead', true, now(), now())"
+)
+_OLD_ENGAGEMENT = text(
+    "INSERT INTO engagements (id, title, client_name, status, owner_id, authorization_confirmed,"
+    " created_at, updated_at) SELECT gen_random_uuid(), 'Old', 'Old', 'active', id, false, now(),"
+    " now() FROM users"
+)
 
 
 async def test_findings_get_a_host_and_the_previous_version_keeps_working():
@@ -32,14 +40,25 @@ async def test_findings_get_a_host_and_the_previous_version_keeps_working():
     try:
         await asyncio.to_thread(command.upgrade, config, "010")
         async with _test_engine.begin() as conn:
-            await conn.execute(_NO_FOREIGN_KEYS)
-            await conn.execute(_OLD_FINDING)
+            await conn.execute(_OLD_USER)
+            await conn.execute(_OLD_ENGAGEMENT)
+            await conn.execute(
+                _OLD_FINDING, {"target": "https://a.example:8443/a", "evidence": "{}"}
+            )
+            await conn.execute(
+                _OLD_FINDING, {"target": "2001:db8::1:443", "evidence": '{"plugin": "testssl"}'}
+            )
         await asyncio.to_thread(command.upgrade, config, "011")
         async with _test_engine.begin() as conn:
-            await conn.execute(_NO_FOREIGN_KEYS)
-            await conn.execute(_OLD_FINDING)
-            hosts = await conn.scalars(text("SELECT host FROM findings ORDER BY host"))
-            assert hosts.all() == ["", "shop.example.com"]
+            await conn.execute(_OLD_FINDING, {"target": "b.example", "evidence": "{}"})
+            rows = await conn.execute(
+                text("SELECT affected_target, host FROM findings ORDER BY affected_target")
+            )
+            assert sorted(rows.tuples()) == [
+                ("[2001:db8::1]:443", "2001:db8::1"),
+                ("b.example", ""),
+                ("https://a.example:8443/a", "a.example"),
+            ]
     finally:
         async with _test_engine.begin() as conn:
             await conn.execute(text("DROP SCHEMA public CASCADE"))
