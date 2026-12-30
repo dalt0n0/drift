@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-**Do not open a public issue for a vulnerability.** Send an email to security@driftsec.io with a description, the steps to reproduce it, its impact and, if you have one, a fix.
+**Do not open a public issue for a vulnerability.** [Report it privately on GitHub](https://github.com/dalt0n0/drift/security/advisories/new) (you need a GitHub account) with a description, the steps to reproduce it, its impact and, if you have one, a fix.
 
 We will respond within 72 hours and aim to patch within 14 days.
 
