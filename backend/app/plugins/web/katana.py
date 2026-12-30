@@ -41,7 +41,7 @@ class KatanaPlugin(BasePlugin):
             "-field-scope",
             "fqdn",  # stay on the target host, not the whole domain
             "-js-crawl",
-            "-automatic-form-fill",
+            # Never add -automatic-form-fill: this runs before authorization is confirmed
         ]
         for target in targets:
             cmd.extend(["-u", target])

@@ -329,6 +329,11 @@ class TestKatanaPlugin:
         assert "5" in cmd
         assert "-jsonl" in cmd
 
+    def test_never_fills_in_forms(self):
+        """It runs before the authorization letter is confirmed."""
+        cmd = self.Plugin().build_command({"targets": ["https://example.com"]})
+        assert not {"-automatic-form-fill", "-aff"} & set(cmd)
+
     def test_parse_output_json(self):
         p = self.Plugin()
         line = json.dumps({"request": {"method": "GET", "endpoint": "https://example.com/api"}})
