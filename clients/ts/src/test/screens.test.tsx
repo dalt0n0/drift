@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { InternalAxiosRequestConfig } from 'axios'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import App from '../App'
 import { api } from '../api/client'
 import { setToken } from '../api/session'
@@ -18,6 +18,7 @@ const finding = (id: string, title: string) => ({
 })
 let role = 'tester'
 let requests: { method: string; url: string; body: unknown }[] = []
+let filters: unknown[] = [] // of each request for findings
 const answers: Record<string, unknown> = {
   '/engagements': { items: [engagement], pages: 1 },
   '/engagements/e1': engagement,
@@ -27,7 +28,8 @@ const answers: Record<string, unknown> = {
   '/engagements/e1/runs?active': { items: [], pages: 1, total: 0 },
   '/engagements/e1/assets': { items: [], pages: 1, total: 0, by_kind: {} },
   '/engagements/e1/credentials': [],
-  '/engagements/e1/findings': { findings: [finding('f1', 'First'), finding('f2', 'Second')], pages: 1, total: 2, by_severity: {}, by_status: { suggested: 2 } },
+  '/engagements/e1/findings': { findings: [finding('f1', 'First'), finding('f2', 'Second')], pages: 1, total: 2, by_severity: {}, by_status: { suggested: 2 }, by_host: [{ host: 'shop.example.com', count: 2, worst: 'high' }], hosts: 1 },
+  '/engagements/e1/findings/bulk': [],
   '/findings/f1': finding('f1', 'First'),
   '/findings/f2': finding('f2', 'Second'),
   '/users/': [],
@@ -37,10 +39,12 @@ const answers: Record<string, unknown> = {
 beforeEach(() => {
   role = 'tester'
   requests = []
+  filters = []
   setToken('token')
   api.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
     const url = config.url! + (config.params?.active ? '?active' : '')
     requests.push({ method: config.method!, url, body: config.data && JSON.parse(config.data) })
+    if (url === '/engagements/e1/findings') filters.push(config.params)
     const data = url === '/auth/me' ? { id: 'u1', username: 'jane', full_name: 'Jane', role } : answers[url]
     if (data === undefined) throw new Error(`No answer for ${url}`)
     return { data, status: 200, statusText: '', headers: {}, config }
@@ -124,6 +128,48 @@ it('triages with the keyboard and moves on to the next finding', async () => {
   await userEvent.keyboard('c')
   expect(await screen.findByRole('heading', { name: 'Second' })).toBeTruthy()
   expect(requests.find(r => r.method === 'patch')).toEqual({ method: 'patch', url: '/findings/f1', body: { status: 'confirmed' } })
+})
+
+it('takes the last decision back', async () => {
+  open('/e/e1/review/f1?status=suggested')
+  await screen.findByRole('heading', { name: 'First' })
+  await userEvent.click(screen.getByRole('button', { name: 'False positive' }))
+  await screen.findByRole('heading', { name: 'Second' })
+  expect(screen.getByText('First: false positive')).toBeTruthy()
+  await userEvent.keyboard('u')
+  expect(await screen.findByRole('heading', { name: 'First' })).toBeTruthy()
+  expect(requests.find(r => r.url.endsWith('/bulk'))?.body).toEqual({ ids: ['f1'], status: 'suggested' })
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+})
+
+it('shows the findings of one host', async () => {
+  open('/e/e1/review')
+  const hosts = within(await screen.findByRole('navigation', { name: 'Hosts' }))
+  await userEvent.click(await hosts.findByRole('button', { name: /shop\.example\.com/ }))
+  await waitFor(() => expect(filters.at(-1)).toMatchObject({ host: 'shop.example.com' }))
+  expect(hosts.getByRole('button', { name: /shop\.example\.com/ }).getAttribute('aria-pressed')).toBe('true')
+})
+
+it('loads findings again each time a tool ends', async () => {
+  const run = (done: string[]) => ({
+    items: [{ id: 'r1', status: 'pending', pipeline_config: { plugins: ['httpx', 'nuclei'], params: {} }, checkpoint: { results: Object.fromEntries(done.map(name => [name, { status: 'success' }])) } }],
+    pages: 1, total: 1,
+  })
+  const before = answers['/engagements/e1/runs?active']
+  answers['/engagements/e1/runs?active'] = run([])
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    open('/e/e1/review')
+    await screen.findByRole('link', { name: 'First' })
+    await vi.advanceTimersByTimeAsync(4100)
+    expect(filters.length).toBe(1)
+    answers['/engagements/e1/runs?active'] = run(['httpx'])
+    await vi.advanceTimersByTimeAsync(4100)
+    await waitFor(() => expect(filters.length).toBe(2))
+  } finally {
+    vi.useRealTimers()
+    answers['/engagements/e1/runs?active'] = before
+  }
 })
 
 it('does not triage while typing', async () => {

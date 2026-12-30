@@ -68,6 +68,7 @@ function Stages({ id, engagement: e }: { id: string; engagement?: EngagementSumm
   const runs = useRuns(id)
   const todo = e && scope.data && !isClosed(e) ? setupTodo(e, scope.data).length : undefined
   const active = !!useActiveRuns(id).data?.total
+  useFreshResults(id)
   const bar = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
   // On a phone the current page may be outside the part of the bar that is in view
@@ -105,6 +106,20 @@ function StatusLine({ id, engagement: e }: { id: string; engagement?: Engagement
       {e && <span className="right">{testingDays(e)}</span>}
     </footer>
   )
+}
+
+/** Reloads what a scan adds to, each time one of its tools ends. */
+function useFreshResults(id: string) {
+  const client = useQueryClient()
+  const runs = useActiveRuns(id).data?.items
+  const done = runs?.map(r => `${r.id} ${Object.keys(r.checkpoint?.results ?? {})}`).join()
+  const seen = useRef({ id, done })
+  useEffect(() => {
+    const before = seen.current
+    seen.current = { id, done }
+    if (before.id !== id || before.done === undefined || done === undefined || before.done === done) return
+    for (const key of ['findings', 'assets', 'engagements', 'runs']) client.invalidateQueries({ queryKey: [key] })
+  }, [client, id, done])
 }
 
 function testingDays(e: EngagementSummary) {

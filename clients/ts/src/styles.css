@@ -15,7 +15,7 @@
 
   --accent: #6ea8fe;
   --on-accent: #071a33;
-  --selected: #2d4666;
+  --selected: #263b56;
 
   /* Severity is the only other strong colour */
   --critical: #ff7b72;
@@ -163,19 +163,48 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .statusline { display: flex; flex-wrap: wrap; gap: 2px 24px; padding: 6px 14px; background: var(--deep); border-top: 1px solid var(--line); font-size: 13px; color: var(--text-3); }
 .content { flex: 1; min-height: 0; overflow-y: auto; }
 
-/* List beside detail */
-.split { display: flex; height: 100%; }
-.split-list { width: 420px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
-.split-head { padding: 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
-.split-scroll { flex: 1; overflow-y: auto; min-height: 0; }
-.split-detail { flex: 1; min-width: 0; overflow-y: auto; padding: 14px 18px 32px; background: var(--bg-1); }
-.item { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.item:hover { background: var(--bg-2); }
-.item.active { background: var(--selected); }
-.item.active .muted { color: var(--text-2); }
-.item.active .pill { background: var(--bg); }
-.item > a { flex: 1; min-width: 0; text-decoration: none; display: flex; flex-direction: column; gap: 4px; }
+/* Review: hosts, findings and the open finding side by side */
+.review { display: flex; flex-direction: column; height: 100%; }
+.panes { flex: 1; min-height: 0; display: flex; }
+.hosts { width: 220px; flex-shrink: 0; overflow-y: auto; border-right: 1px solid var(--line); }
+.hosts h2, .hosts p { padding: 10px 14px; font-size: 13px; font-weight: 500; color: var(--text-3); }
+.hosts button { display: flex; justify-content: space-between; gap: 10px; width: 100%; padding: 7px 14px; text-align: left; font-size: 13px; }
+.hosts button > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hosts button:hover { background: var(--bg-2); }
+.hosts button[aria-pressed='true'], .findings tr.active { background: var(--selected); }
+.tone { color: var(--tone); font-weight: 600; }
+.host-choice { display: none; width: 180px; }
+.findings { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: inline-size; }
+.findings-head { padding: 8px 14px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.findings-head .tabs { border: none; }
+.findings-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.findings table { table-layout: fixed; }
+.findings thead th { position: sticky; top: 0; background: var(--bg); box-shadow: inset 0 -1px var(--line); border: none; }
+.findings th, .findings td { padding: 7px 10px; }
+.findings tbody tr { cursor: pointer; }
+.findings td a { font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+.findings tr.active .muted { color: var(--text-2); }
+.findings table .pick { width: 36px; padding-left: 14px; }
+.findings table .pick input { width: 15px; height: 15px; accent-color: var(--accent); vertical-align: middle; }
+.findings table .severity { width: 78px; }
+.findings table .target { width: 31%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.findings table .tool { width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.findings table .status { width: 112px; }
+.findings table .also { display: none; overflow-wrap: anywhere; }
+@container (max-width: 720px) { .findings table .tool { display: none; } }
+@container (max-width: 560px) {
+  .findings table .target, .findings table .status { display: none; }
+  .findings table .also { display: block; }
+}
+.detail { width: clamp(400px, 34vw, 640px); flex-shrink: 0; overflow-y: auto; padding: 14px 18px 32px; background: var(--bg-1); border-left: 1px solid var(--line); }
 .back { display: none; }
+.decisions { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 5px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.decisions .keys { color: var(--text-3); }
+.output-panel { border-top: 1px solid var(--line); background: var(--deep); }
+.output-head { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+.output-head .tabs { flex: 1; min-width: 0; border: none; }
+.output-head .failed { color: var(--critical); }
+.output-panel .log { height: 170px; border: none; }
 
 .log { font: 13px/1.6 var(--mono); background: var(--deep); border: 1px solid var(--line); border-radius: 3px; padding: 10px 12px; height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .log .status { color: var(--low); }
@@ -190,6 +219,10 @@ pre.block { font: 13px/1.6 var(--mono); background: var(--deep); border: 1px sol
 .auth { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
 .auth > div { width: min(380px, 100%); }
 
+@media (max-width: 1240px) {
+  .hosts { display: none; }
+  .host-choice { display: block; }
+}
 @media (max-width: 900px) {
   /* The stages get a line of their own, which scrolls sideways if it must */
   .topbar { padding: 0 12px; }
@@ -199,9 +232,9 @@ pre.block { font: 13px/1.6 var(--mono); background: var(--deep); border: 1px sol
   .stages, .topbar > .nav { order: 2; flex-basis: 100%; margin: 0 -12px; overflow-x: auto; }
   .statusline .extra { display: none; }
   .nav a { padding: 0 6px; } /* leaves part of Targets in view, so people see that there is more */
-  /* One at a time: the list, or the open item */
-  .split-list { width: 100%; border-right: none; }
-  .split-detail { padding: 14px; }
-  .split.has-detail .split-list, .split:not(.has-detail) .split-detail { display: none; }
+  /* One at a time: the findings, or the open one */
+  .detail { width: 100%; padding: 14px; border: none; }
+  .has-detail .findings, .panes:not(.has-detail) .detail { display: none; }
   .back { display: inline-flex; }
+  .decisions:not(:has(button)), .decisions .keys { display: none; }
 }
