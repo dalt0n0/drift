@@ -2,6 +2,10 @@
 
 Work is organised in engagements. Each one has four stages at the top of the screen: Setup, Scan, Review and Report. It opens at the stage the work is in.
 
+The pictures on this page show invented data.
+
+![The list of engagements, with their status, open findings, what needs attention and end date](images/engagements.png)
+
 ## Setup
 
 1. **Create the engagement** with its client and dates. Scans are refused before the start date and after the end date.
@@ -11,6 +15,8 @@ Work is organised in engagements. Each one has four stages at the top of the scr
 5. **Set limits** if you need them: scans at once, requests per second, longest tool run.
 
 Until the letter is confirmed, only tools that are not intrusive run. Some of those do send ordinary requests to the target, so do not start them before you have permission either. [Tools](tools.md) shows which.
+
+![The Setup screen: dates and limits, the confirmed authorization letter and the team at the top, the scope with one exclusion below](images/setup.png)
 
 ### Scope
 
@@ -59,6 +65,8 @@ Choose **New scan**, a target, and a goal:
 | Check an internal network | nmap, enum4linux-ng, smbmap, netexec, ldapsearch |
 | Choose tools | Any combination |
 
+![The New scan dialog: a target, the goals, two options and the order in which the tools will run](images/new-scan.png)
+
 The dialog shows the order the tools run in, and why a scan would be refused.
 
 - **Also test what earlier tools discover** passes new hosts and addresses on to the next tools, as long as they are in scope. Each tool gets at most 100 targets.
@@ -66,11 +74,15 @@ The dialog shows the order the tools run in, and why a scan would be refused.
 - **Stop** ends the running tool and keeps the results so far. **Continue** goes on after the last finished tool.
 - A scan is not lost when Drift restarts.
 
+![A running scan: the result, time and files of each tool, one of which timed out, and the live output below](images/scan.png)
+
 You can leave the page during a scan. The line at the bottom of the screen shows its progress.
 
 ## Review
 
 Tools only suggest findings. Decide on each one: suggestions, false positives and merged duplicates stay out of reports. Everything else is included, also what is remediated or an accepted risk.
+
+![The Review screen: hosts on the left, their findings in the middle, the open finding with its evidence on the right, and the output of the running scan below](images/review.png)
 
 | Key | Does |
 |---|---|
@@ -85,6 +97,8 @@ You can also select several findings to change them together, merge duplicates, 
 
 **Targets** lists the discovered hosts, services and URLs. **Import results** there reads XML files from Nmap, Burp and Nessus, up to 50 MB.
 
+![The Targets screen: hosts, services, web servers and pages, with the tools that found them](images/targets.png)
+
 ## Report
 
 Write the summary, methodology and conclusion. Then choose a kind and format:
@@ -94,6 +108,8 @@ Write the summary, methodology and conclusion. Then choose a kind and format:
 | Executive | Readers who are not technical |
 | Technical | The people who fix things |
 | Client | The client. Leaves out internal notes and details |
+
+![The Report screen: summary, methodology and conclusion, then the choice of version, kind and format](images/report.png)
 
 **Approve**, for leads and admins, freezes the text, scope and findings as a numbered version. Clients on the engagement can download it at once. It cannot be changed or withdrawn, but you can approve a new version.
 

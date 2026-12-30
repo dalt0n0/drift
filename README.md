@@ -6,7 +6,7 @@ Drift runs penetration tests from a web UI. It puts open-source scanners such as
 
 ![The Review screen: hosts on the left, their findings in the middle, the open finding with its evidence on the right, and the output of the running scan below](docs/images/review.png)
 
-*The Review screen, with invented data.*
+*The Review screen, with invented data. [Using Drift](docs/using-drift.md) shows the others.*
 
 ## What it does
 
