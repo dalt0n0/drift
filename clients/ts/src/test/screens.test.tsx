@@ -158,6 +158,17 @@ it('runs a refused tool again slower', async () => {
   expect(requests.find(r => r.url === '/runs/r1/resume')?.body).toEqual({ tools: ['ffuf'], requests_per_second: 10 })
 })
 
+it('still shows what a tool found before it ran again', async () => {
+  const { results } = failedRun.checkpoint
+  // The second attempt found the same again, so none of it was new
+  const again = { ...results, ffuf: { ...results.ffuf, status: 'success', cause: null, error: null, new_findings: 0 } }
+  await openScan({ ...failedRun, status: 'completed', checkpoint: { ...failedRun.checkpoint, results: again } }, '?tool=ffuf')
+  const panel = within(screen.getByRole('region', { name: 'Tool' }))
+  expect(await panel.findByRole('heading', { name: '2 new findings' })).toBeTruthy()
+  expect(panel.getByRole('link', { name: 'First' })).toBeTruthy()
+  expect(filters.at(-1)).toMatchObject({ run_id: 'r1', tool: 'ffuf' })
+})
+
 it('finishes a scan without its failed tools', async () => {
   await openScan(failedRun, '?tool=nikto')
   await userEvent.click(screen.getByRole('button', { name: 'Leave it out' }))

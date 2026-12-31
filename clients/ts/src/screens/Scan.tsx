@@ -178,7 +178,8 @@ function About({ run, now }: { run: Run; now: number }) {
   const { user, engagement: e } = useEngagement()
   const results = Object.entries(run.checkpoint?.results ?? {})
   const config = run.pipeline_config
-  const sum = (key: 'new_findings' | 'new_assets') => results.reduce((total, [, r]) => total + (r[key] ?? 0), 0)
+  const targets = results.reduce((total, [, r]) => total + (r.new_assets ?? 0), 0)
+  const findings = useRunFindings(run)
   const time = timelineOf(run, now)?.total
   const failed = results.filter(([, r]) => r.status === 'error' || r.status === 'skipped')
   return (
@@ -187,8 +188,8 @@ function About({ run, now }: { run: Run; now: number }) {
       <dl className="facts">
         <dt>Started</dt><dd>{run.started_at ? moment(run.started_at) : 'Not yet'}</dd>
         {time != null && <><dt>Tools ran for</dt><dd>{duration(time)}</dd></>}
-        <dt>New findings</dt><dd>{sum('new_findings')}</dd>
-        <dt>New targets</dt><dd>{sum('new_assets')}{atLeast(user, 'viewer') && <> <Link className="link" to={`/e/${e.id}/targets`}>See targets</Link></>}</dd>
+        <dt>New findings</dt><dd>{findings.data?.total ?? '…'}</dd>
+        <dt>New targets</dt><dd>{targets}{atLeast(user, 'viewer') && <> <Link className="link" to={`/e/${e.id}/targets`}>See targets</Link></>}</dd>
         <dt>Speed</dt><dd>{speed(run, e.max_requests_per_second)}</dd>
         <dt>Discovered targets</dt><dd>{config?.chain === false ? 'Not tested' : 'Tested too, if in scope'}</dd>
       </dl>
@@ -244,10 +245,9 @@ function Tool({ run, name, now, onClose, onContinue }: {
       <dl className="facts">
         {fact('Started', running ? moment(run.checkpoint?.current_started_at) : result?.started_at && moment(result.started_at))}
         {fact('Worked for', time == null ? null : duration(time))}
-        {fact('New findings', result?.new_findings)}
         {fact('New targets', result?.new_assets)}
       </dl>
-      {(!!result?.new_findings || running) && <Found run={run} tool={name} />}
+      {(result || running) && <Found run={run} tool={name} />}
       {!!result?.artifacts?.length && (
         <section className="stack tight">
           <h2>Files</h2>
@@ -265,17 +265,23 @@ function Tool({ run, name, now, onClose, onContinue }: {
 
 const SHOWN = 20
 
-/** The findings that this tool added. */
-function Found({ run, tool }: { run: Run; tool: string }) {
+/** The findings that a scan added. The results of a tool only count those of its last attempt. */
+function useRunFindings(run: Run, tool?: string) {
   const { engagement: e } = useEngagement()
-  const { data } = useQuery({
+  return useQuery({
     queryKey: ['findings', e.id, 'run', run.id, tool],
     queryFn: () => getFindings(e.id, { run_id: run.id, tool, page_size: SHOWN }),
   })
+}
+
+/** The findings that this tool added. */
+function Found({ run, tool }: { run: Run; tool: string }) {
+  const { engagement: e } = useEngagement()
+  const { data } = useRunFindings(run, tool)
   if (!data?.total) return null
   return (
     <section className="stack tight">
-      <h2>What it found</h2>
+      <h2>{plural(data.total, 'new finding')}</h2>
       <ul className="stack tight small">
         {data.findings.map(f => (
           <li key={f.id}>
