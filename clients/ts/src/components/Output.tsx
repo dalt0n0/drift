@@ -17,7 +17,7 @@ export function Log({ lines }: { lines: RunEvent[] }) {
       ref={ref} className="log" tabIndex={0} role="log" aria-live="off" aria-label="Output"
       onScroll={({ currentTarget: el }) => { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}
     >
-      {lines.length === 0 && <span className="muted">No output yet.</span>}
+      {lines.length === 0 && <span className="muted">No output.</span>}
       {lines.map(line => <div key={line.id} className={line.kind}>{line.kind !== 'output' && line.step ? `[${line.step}] ` : ''}{line.text}</div>)}
     </div>
   )
@@ -39,7 +39,7 @@ function Lines({ run, onHide }: { run: Run; onHide: () => void }) {
   const { events } = useRunStream(run.id, run.status)
   const [step, setStep] = useState<string | null>(null)
   const { current_plugin: current, results = {} } = run.checkpoint ?? {}
-  const steps = (run.pipeline_config?.plugins ?? []).filter(name => name === current || (results[name] && results[name].status !== 'skipped'))
+  const steps = (run.pipeline_config?.plugins ?? []).filter(name => name === current || (results[name] && !['skipped', 'left_out'].includes(results[name].status)))
   const tab = (name: string | null, text: string, failed = false) => (
     <button key={text} className={[step === name && 'active', failed && 'failed'].filter(Boolean).join(' ')} aria-pressed={step === name} onClick={() => setStep(name)}>{text}</button>
   )

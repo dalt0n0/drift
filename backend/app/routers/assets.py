@@ -107,7 +107,7 @@ async def import_results(
 
     place = (engagement_id, None, f"import:{source}")
     new_assets = await results.save_assets(db, *place, kept_assets)
-    new_findings = await results.save_findings(db, *place, kept_findings)
+    new_findings = len(await results.save_findings(db, *place, kept_findings))
     summary = ImportResponse(
         source=source,
         new_assets=new_assets,

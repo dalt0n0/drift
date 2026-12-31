@@ -26,6 +26,7 @@ from app.schemas.engagement import (
     RunEventResponse,
     RunListResponse,
     RunResponse,
+    RunResumeRequest,
 )
 from app.services import storage, vault
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
@@ -241,14 +242,16 @@ async def resume_run(
     request: Request,
     current_user: CurrentUser,
     db: DB,
+    body: RunResumeRequest | None = None,
 ):
-    """Resume a paused or failed run."""
+    """Continue a stopped or failed run, with all or some of the tools that did not succeed."""
+    body = body or RunResumeRequest()
     require_role(current_user.role, Role.tester)
     await load_run(db, current_user, run_id)
 
     orch = OrchestratorService(db)
     try:
-        run = await orch.resume_run(run_id)
+        run = await orch.resume_run(run_id, body.tools, body.requests_per_second)
     except AuthorizationNotConfirmedError as e:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -267,6 +270,7 @@ async def resume_run(
         actor_ip=audit_svc.get_client_ip(request),
         resource_type="engagement_run",
         resource_id=str(run.id),
+        after_state=body.model_dump(exclude_none=True),
         request_id=request.headers.get("x-request-id"),
     )
 

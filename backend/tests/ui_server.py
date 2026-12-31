@@ -67,8 +67,10 @@ async def _run_tool(self, cmd: list[str], **_kwargs) -> ToolResult:
     lines = [f"running {cmd[0]}"]
     if cmd[0] in _OUTPUT:
         lines.append(json.dumps(_OUTPUT[cmd[0]]))
+    if cmd[0] == "ffuf" and "-rate" not in cmd:  # a site that only takes slow visitors
+        lines += [json.dumps({"url": f"https://example.com/p{n}", "status": 429}) for n in range(9)]
     for line in lines:
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.1)
         await self._emit({"type": "output", "tool": cmd[0], "line": line})
     return ToolResult(exit_code=0, stdout="\n".join(lines), stderr="", duration_seconds=0.6)
 

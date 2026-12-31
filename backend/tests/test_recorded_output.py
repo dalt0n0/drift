@@ -2,6 +2,7 @@
 
 The files in ``recorded/`` come from the programs in the tools container, run against a
 test website (nginx with a self-signed certificate) as "lab.test" and "www.lab.test".
+In "refused" files the website allowed 5 requests a second and answered the others with 429.
 theharvester.txt is shortened, with addresses and the e-mail address made up.
 """
 
@@ -93,6 +94,29 @@ def test_ffuf_that_reached_nothing_is_a_failure():
     assert "All 48 requests failed" in parse("ffuf", "", recorded("ffuf-unreachable"))["error"]
     reached = ":: Progress: [48/48] :: Job [1/1] :: 9 req/sec :: Errors: 2 ::"
     assert "error" not in parse("ffuf", "", reached)
+
+
+@pytest.mark.parametrize("tool", ["ffuf", "gobuster", "feroxbuster"])
+def test_pages_that_the_site_refused_are_no_results(tool):
+    output = recorded(f"{tool}-refused")
+    parsed = parse(tool, output)
+    assert parsed["cause"] == "refused"
+    assert "because there were too many (429)" in parsed["error"]
+    # What was reached before the site refused is kept
+    assert [f["status"] for f in parsed["findings"]] == [200] * output.count("200")
+
+
+def test_gobuster_that_was_refused_at_once():
+    parsed = parse("gobuster", "", recorded("gobuster-refused-at-once"))
+    assert parsed["cause"] == "refused"
+    other = recorded("gobuster-refused-at-once").replace("=> 429", "=> 403")
+    assert "cause" not in parse("gobuster", "", other)
+
+
+def test_one_refused_page_is_not_a_site_that_refuses():
+    crawl = recorded("katana-refused")
+    assert "cause" not in parse("katana", crawl)
+    assert parse("katana", crawl * 5)["cause"] == "refused"
 
 
 @pytest.mark.parametrize(

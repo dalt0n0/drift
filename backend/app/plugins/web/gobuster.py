@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from app.plugins.base import BasePlugin
+from app.plugins.base import BasePlugin, refused_requests
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
@@ -58,6 +58,7 @@ class GobusterPlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
+        refused = 0
         for line in result.stdout.splitlines():
             line = line.strip()
             if not line:
@@ -66,6 +67,9 @@ class GobusterPlugin(BasePlugin):
             m = _LINE_RE.match(line)
             if m:
                 path, status = "/" + m.group(1), int(m.group(2))
+                if status == 429:
+                    refused += 1
+                    continue
                 # Extract size if present
                 size_match = re.search(r"\[Size:\s*(\d+)\]", line)
                 size = int(size_match.group(1)) if size_match else 0
@@ -82,4 +86,11 @@ class GobusterPlugin(BasePlugin):
             elif "." in line and not line.startswith("/"):
                 findings.append({"hostname": line, "status": 0, "size": 0})
 
-        return {"findings": findings, "total": len(findings)}
+        parsed = {"findings": findings, "total": len(findings), **refused_requests(refused)}
+        # It first asks for a page that cannot exist, and stops if that is refused too
+        if re.search(r"non existing urls\. \S+ => 429 ", result.stderr):
+            parsed |= {
+                "error": "The site refused the first request because there were too many (429).",
+                "cause": "refused",
+            }
+        return parsed

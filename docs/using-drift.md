@@ -71,12 +71,21 @@ The dialog shows the order the tools run in, and why a scan would be refused.
 
 - **Also test what earlier tools discover** passes new hosts and addresses on to the next tools, as long as they are in scope. Each tool gets at most 100 targets.
 - **Passive tools only** leaves out everything that needs the authorization letter.
-- **Stop** ends the running tool and keeps the results so far. **Continue** goes on after the last finished tool.
 - A scan is not lost when Drift restarts.
 
-![A running scan: the result, time and files of each tool, one of which timed out, and the live output below](images/scan.png)
+![A running scan: when each tool ran and how it ended, the live output below, and facts about the scan on the right. The site refused requests of one tool](images/scan.png)
 
-You can leave the page during a scan. The line at the bottom of the screen shows its progress.
+Each bar shows when a tool ran. A coloured mark on it means that new findings were saved at that moment. Choose a tool to see its own output, findings and files. Scans from before Drift recorded these times show the tools without bars.
+
+You can leave the page during a scan. The line at the bottom of the screen shows its progress. **Stop** ends the running tool and keeps the results so far.
+
+### When a tool fails
+
+The scan goes on with the next tool. Choose the failed one to see why it failed and what to do next. When the scan has ended, **Continue** runs the tools that did not succeed. Tools that did are not repeated.
+
+- Untick a tool to leave it out. It then no longer makes the scan count as failed.
+- Set **Requests per second** to go slower. This helps if the site refused requests. The engagement's own limit always applies too, and [some tools cannot be slowed down](tools.md#requests-per-second).
+
 
 ## Review
 

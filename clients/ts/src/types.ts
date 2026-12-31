@@ -34,9 +34,15 @@ export type Finding = Omit<Schemas['FindingResponse'], 'evidence' | 'retests'> &
   retests: { run_id: string; at: string; outcome: 'still_present' | 'not_found' | 'inconclusive' }[]
 }
 
+export type Cause = 'timed_out' | 'not_installed' | 'needs_letter' | 'speed_limit' | 'not_allowed' | 'refused' | 'other'
+export type Mark = { at: string; count: number; severity: Severity }
 export interface StepResult {
-  status: 'success' | 'error' | 'skipped'
-  error?: string
+  status: 'success' | 'error' | 'skipped' | 'left_out'
+  cause?: Cause | null // older scans have none
+  error?: string | null
+  new_findings?: number
+  new_assets?: number
+  marks?: Mark[] // when new findings were saved
   duration_seconds?: number
   started_at?: string // scans before these were recorded have none
   finished_at?: string
@@ -47,12 +53,14 @@ export type Run = Omit<Schemas['RunResponse'], 'pipeline_config' | 'checkpoint'>
     plugins: string[]
     chain?: boolean
     retest_finding_id?: string
+    requests_per_second?: number | null
     params: Record<string, unknown>
   } | null
   checkpoint: {
     completed_plugins: string[]
     current_plugin: string | null
     current_started_at?: string | null
+    progress?: { target: number; targets: number; marks: Mark[] } | null
     results?: Record<string, StepResult>
   } | null
 }

@@ -465,11 +465,11 @@ async def save_findings(
     run_id: uuid.UUID | None,
     source: str,
     findings: Iterable[FindingData],
-) -> int:
+) -> list[str]:
     """Add new findings as suggestions and count known ones as seen again.
 
     A person's edits are never overwritten. A finding marked as fixed opens again.
-    Returns how many are new.
+    Returns the severity of each new one.
     """
     from app.core.attack import tag_finding
 
@@ -506,7 +506,7 @@ async def save_findings(
         }
         for f in sorted(findings, key=lambda f: f.fingerprint())
     ]
-    new = 0
+    new: list[str] = []
     for start in range(0, len(rows), 200):
         stmt = insert(Finding).values(rows[start : start + 200])
         stmt = stmt.on_conflict_do_update(
@@ -519,6 +519,6 @@ async def save_findings(
                     else_=Finding.status,
                 ),
             },
-        ).returning(literal_column("(xmax = 0)"))
-        new += sum((await db.execute(stmt)).scalars())
+        ).returning(literal_column("(xmax = 0)"), Finding.severity)
+        new += [severity for is_new, severity in await db.execute(stmt) if is_new]
     return new

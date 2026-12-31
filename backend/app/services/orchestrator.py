@@ -96,6 +96,7 @@ class OrchestratorService:
         params: dict | None = None,
         chain: bool = True,
         retest_finding_id: uuid.UUID | None = None,
+        requests_per_second: int | None = None,
     ) -> EngagementRun:
         """Create a new engagement run.
 
@@ -106,6 +107,8 @@ class OrchestratorService:
             safe_mode: If True, only run non-intrusive plugins.
             chain: Whether tools also test what earlier tools discovered, within scope.
             retest_finding_id: A finding whose retest this run is.
+            requests_per_second: Limit for the tools that can keep to one, below the
+                engagement's own.
         """
         engagement = await self._get_engagement(engagement_id)
 
@@ -181,6 +184,8 @@ class OrchestratorService:
         }
         if secrets:
             pipeline_config["secrets"] = secretbox.encrypt(json.dumps(secrets))
+        if requests_per_second:
+            pipeline_config["requests_per_second"] = requests_per_second
         if retest_finding_id:
             pipeline_config["retest_finding_id"] = str(retest_finding_id)
 
@@ -238,10 +243,22 @@ class OrchestratorService:
             safe_mode=original.pipeline_config.get("safe_mode", False),
             params=params,
             chain=original.pipeline_config.get("chain", False),
+            requests_per_second=original.pipeline_config.get("requests_per_second"),
         )
 
-    async def resume_run(self, run_id: uuid.UUID) -> EngagementRun:
-        """Put a stopped run back in the queue. Steps that succeeded are not repeated."""
+    async def resume_run(
+        self,
+        run_id: uuid.UUID,
+        tools: list[str] | None = None,
+        requests_per_second: int | None = None,
+    ) -> EngagementRun:
+        """Put a stopped run back in the queue. Steps that succeeded are not repeated.
+
+        Args:
+            tools: Which of the others to run. The rest is left out, and no longer makes the
+                run count as failed. None = all that were not left out before.
+            requests_per_second: A new limit for the run. 0 removes it, None keeps it.
+        """
         run = await self._get_run(run_id)
 
         resumable = (RunStatus.paused, RunStatus.failed, RunStatus.cancelled)
@@ -256,25 +273,42 @@ class OrchestratorService:
                 },
             )
 
-        # Keep only the steps that succeeded; the others run again
-        old = run.checkpoint or {}
-        results = {k: r for k, r in (old.get("results") or {}).items() if r["status"] == "success"}
+        old = (run.checkpoint or {}).get("results") or {}
+        steps = (run.pipeline_config or {}).get("plugins") or []
+        status_of = {name: old.get(name, {}).get("status") for name in steps}
+        if tools is None:
+            tools = [n for n in steps if status_of[n] not in ("success", "left_out")]
+        elif wrong := [n for n in tools if status_of.get(n, "success") == "success"]:
+            raise problem(
+                422, "Cannot Run Again", f"Not an unfinished tool of this scan: {', '.join(wrong)}."
+            )
+        # A step that is left out keeps the output of its last attempt
+        results = {
+            name: old[name]
+            if status_of[name] == "success"
+            else old.get(name, {}) | {"status": "left_out"}
+            for name in steps
+            if name not in tools
+        }
         run.checkpoint = {
-            "completed_plugins": [
-                name for name in old.get("completed_plugins", []) if name in results
-            ],
+            "completed_plugins": list(results),
             "current_plugin": None,
             "results": results,
         }
+        if requests_per_second is not None:
+            run.pipeline_config = {
+                **(run.pipeline_config or {}),
+                "requests_per_second": requests_per_second or None,
+            }
 
-        # Verify engagement authorization still holds
-        engagement = await self._get_engagement(run.engagement_id)
-        blocked = engagement_block_reason(engagement)
-        if blocked:
-            raise problem(400, "Bad Request", blocked)
-        if run.pipeline_config and not run.pipeline_config.get("safe_mode", False):
-            remaining_plugins = self._get_remaining_plugins(run)
-            self._verify_authorization_for_intrusive(engagement, remaining_plugins)
+        # Verify engagement authorization still holds. Without tools, nothing is contacted.
+        if tools or not steps:
+            engagement = await self._get_engagement(run.engagement_id)
+            blocked = engagement_block_reason(engagement)
+            if blocked:
+                raise problem(400, "Bad Request", blocked)
+            if not (run.pipeline_config or {}).get("safe_mode", False):
+                self._verify_authorization_for_intrusive(engagement, tools)
 
         run.status = RunStatus.pending.value
         run.worker_token = None
@@ -380,11 +414,3 @@ class OrchestratorService:
             triggered_by=triggered_by,
             safe_mode=True,
         )
-
-    def _get_remaining_plugins(self, run: EngagementRun) -> list[str]:
-        """Get plugins that haven't completed yet from checkpoint."""
-        if not run.pipeline_config or not run.checkpoint:
-            return []
-        all_plugins = run.pipeline_config.get("plugins", [])
-        completed = set(run.checkpoint.get("completed_plugins", []))
-        return [p for p in all_plugins if p not in completed]

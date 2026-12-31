@@ -67,12 +67,25 @@ test('from a new engagement to the report the client downloads', async ({ browse
     await tester.getByLabel('Target').fill('pay.example.com')
     await tester.getByLabel(/Choose tools/).check()
     await tester.getByLabel(/^httpx/).check()
+    await tester.getByLabel(/^ffuf/).check()
     await tester.getByLabel(/^nuclei/).check()
     await expect(tester.getByRole('button', { name: 'Start scan' })).toBeDisabled() // excluded
     await tester.getByLabel('Target').fill('example.com')
     await tester.getByRole('button', { name: 'Start scan' }).click()
     await expect(tester.getByRole('log')).toContainText('running nuclei', { timeout: 20_000 })
-    await expect(tester.getByText('Completed')).toBeVisible({ timeout: 20_000 })
+    await expect(tester.getByText('Failed', { exact: true })).toBeVisible({ timeout: 20_000 })
+  })
+
+  await test.step('run a refused tool again slower', async () => {
+    const tools = tester.getByRole('list', { name: 'Tools' })
+    await expect(tools.getByRole('button', { name: /nuclei Done/ })).toBeVisible()
+    await tools.getByRole('button', { name: /ffuf Site refused requests/ }).click()
+    await tester.getByRole('button', { name: 'Run again slower' }).click()
+    await tester.getByRole('dialog').getByRole('button', { name: 'Continue' }).click()
+    await expect(tester.getByText('Completed', { exact: true })).toBeVisible({ timeout: 20_000 })
+    await expect(tools.getByRole('button', { name: /ffuf Done/ })).toBeVisible()
+    await tools.getByRole('button', { name: /nuclei Done/ }).click()
+    await expect(tester.getByRole('region', { name: 'Tool' }).getByRole('link', { name: 'Exposed Git repository' })).toBeVisible()
   })
 
   await test.step('review', async () => {

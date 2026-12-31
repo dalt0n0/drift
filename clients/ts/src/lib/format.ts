@@ -21,3 +21,12 @@ export const label = (value: string) => {
 }
 
 export const plural = (n: number, noun: string, many = `${noun}s`) => `${n} ${n === 1 ? noun : many}`
+
+/** "45 s", "4 min 12 s", "2 h 5 min" */
+export function duration(ms: number) {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const [big, bigUnit, small, smallUnit] = s >= 3600
+    ? [Math.floor(s / 3600), 'h', Math.floor((s % 3600) / 60), 'min']
+    : [Math.floor(s / 60), 'min', s % 60, 's']
+  return [big && `${big} ${bigUnit}`, (small || !big) && `${small} ${smallUnit}`].filter(Boolean).join(' ')
+}

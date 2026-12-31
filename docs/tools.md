@@ -60,6 +60,10 @@ If an engagement has this limit, Drift passes it to `httpx`, `katana`, `nmap`, `
 
 The limit counts for each tool. Two scans at once can send twice as much.
 
+When you continue a scan, you can set a lower limit for that scan. It reaches the same tools. Without a limit on the engagement, all others, also the intrusive ones, run at their own speed.
+
+`ffuf`, `feroxbuster`, `gobuster` and `katana` count as failed if the site answers at least five requests with 429 (too many requests), because those pages were not tested. What they found before is kept. Other tools do not report such refusals, and `ffuf` can miss them if the site allows only a few requests at once.
+
 ## Cloud tools
 
 `ENABLE_CLOUD_MODULES=true` adds `prowler`, `scoutsuite` and `cloudsploit` to the list. **They do not work yet:** the tools image contains neither the programs nor a way to give them cloud credentials.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from app.plugins.base import BasePlugin
+from app.plugins.base import BasePlugin, refused_requests
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
@@ -48,6 +48,12 @@ class FfufPlugin(BasePlugin):
             "-ac",  # leave out answers that the site gives to any path
             "-fc",
             filter_codes,
+            "-mc",  # the default, and 429 to notice that the site refuses requests
+            "200-299,301,302,307,401,403,405,429,500",
+            # -ac learns what to leave out while other requests are already going. With the
+            # default of 40, it can learn to leave out the refusals.
+            "-t",
+            "10",
         ]
         if extensions:
             cmd.extend(["-e", extensions])
@@ -57,12 +63,16 @@ class FfufPlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
+        refused = 0
         for line in result.stdout.splitlines():
             line = line.strip()
             if not line:
                 continue
             try:
                 r = json.loads(line)
+                if r.get("status") == 429:
+                    refused += 1
+                    continue
                 findings.append(
                     {
                         "url": r.get("url", ""),
@@ -78,7 +88,7 @@ class FfufPlugin(BasePlugin):
             except json.JSONDecodeError:
                 continue
 
-        parsed = {"findings": findings, "total": len(findings)}
+        parsed = {"findings": findings, "total": len(findings), **refused_requests(refused)}
         # ffuf reports success even if it could not reach the site
         progress = re.findall(r"Progress: \[\d+/(\d+)\].*?Errors: (\d+)", result.stderr)
         if progress and not findings and 0 < int(progress[-1][0]) <= int(progress[-1][1]):
