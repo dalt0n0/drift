@@ -55,12 +55,14 @@ These tools are not marked intrusive, so they run before the letter is confirmed
 
 If an engagement has this limit, Drift passes it to `httpx`, `katana`, `nmap`, `masscan`, `naabu`, `nuclei`, `ffuf` and `feroxbuster`. Other tools have no such setting:
 
-- Intrusive ones are refused. That includes `nikto`, which is part of the goal *Check web applications*.
+- Intrusive ones do not run. That includes `nikto`, which is part of the goal *Check web applications*. The check before a scan says so.
 - `sslyze` and `testssl` run without the limit.
 
 The limit counts for each tool. Two scans at once can send twice as much.
 
-When you continue a scan, you can set a lower limit for that scan. It reaches the same tools. Without a limit on the engagement, all others, also the intrusive ones, run at their own speed.
+When you plan or continue a scan, you can set a lower limit for that scan. It reaches the same tools. Without a limit on the engagement, all others, also the intrusive ones, run at their own speed.
+
+Slow scans take long. At 10 requests a second, expect about 2 minutes for each host with `nmap`, 5 with `naabu`, and 25 for each website with `nuclei`. These three get more time when they are slowed down, up to 4 hours. The engagement's *Longest tool run* still ends them earlier. Other tools keep their usual time limit, so a long word list may not be finished.
 
 `ffuf`, `feroxbuster`, `gobuster` and `katana` count as failed if the site answers at least five requests with 429 (too many requests), because those pages were not tested. What they found before is kept. Other tools do not report such refusals, and `ffuf` can miss them if the site allows only a few requests at once.
 

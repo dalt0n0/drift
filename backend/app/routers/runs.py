@@ -30,6 +30,7 @@ from app.schemas.engagement import (
 )
 from app.services import storage, vault
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
+from app.services.run_plan import run_targets
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["runs"])
@@ -73,6 +74,8 @@ async def create_run(
             safe_mode=body.safe_mode,
             params=await _params(db, engagement_id, body),
             chain=body.chain,
+            requests_per_second=body.requests_per_second,
+            targets=body.targets,
         )
     except PluginNotFoundError as e:
         raise HTTPException(
@@ -106,6 +109,8 @@ async def create_run(
             "engagement_id": str(engagement_id),
             "safe_mode": body.safe_mode,
             "plugins": body.plugin_names,
+            "targets": run_targets(run.pipeline_config),
+            "requests_per_second": body.requests_per_second,
             "credential_id": str(body.credential_id) if body.credential_id else None,
         },
         request_id=request.headers.get("x-request-id"),
@@ -174,6 +179,9 @@ async def dry_run(
             plugin_names=body.plugin_names,
             safe_mode=body.safe_mode,
             params=await _params(db, engagement_id, body),
+            chain=body.chain,
+            requests_per_second=body.requests_per_second,
+            targets=body.targets,
         )
     except PluginNotFoundError as e:
         raise problem(422, "Unknown Tool", str(e))

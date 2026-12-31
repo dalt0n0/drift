@@ -54,7 +54,7 @@ Logins for the systems under test are stored encrypted. Showing one is recorded 
 
 ## Scan
 
-Choose **New scan**, a target, and a goal:
+Choose **New scan**, one or more targets, and one or more goals:
 
 | Goal | Tools |
 |---|---|
@@ -63,14 +63,17 @@ Choose **New scan**, a target, and a goal:
 | Check web applications | httpx, katana, nuclei, nikto, ffuf |
 | Review TLS | sslyze, testssl |
 | Check an internal network | nmap, enum4linux-ng, smbmap, netexec, ldapsearch |
-| Choose tools | Any combination |
+| Choose single tools | Any combination |
 
-![The New scan dialog: a target, the goals, two options and the order in which the tools will run](images/new-scan.png)
+![Planning a scan: targets, goals, speed and options on the left. On the right, the tools that will run in order, and one that will not, with the reason](images/new-scan.png)
 
-The dialog shows the order the tools run in, and why a scan would be refused.
+The right side is checked by the server, by the same rules that apply during the scan. It shows which tools will run, in which order and how fast, and which will not and why. The scan starts without those. It cannot know everything beforehand: names are looked up when a tool starts, and a tool is skipped if the ones before it found nothing for it.
+
+- **Targets:** tick entries of the scope, or add a host, address, range or URL inside it, up to 50. Known hosts and websites are suggested. Tools that cannot take a range test the hosts that others find in it.
+- **Speed:** *Gentle* is at most 10 requests a second for each tool, or half the engagement's limit if that is less. *Normal* is the engagement's limit, or the default of each tool. [Some tools cannot be slowed down](tools.md#requests-per-second).
 
 - **Also test what earlier tools discover** passes new hosts and addresses on to the next tools, as long as they are in scope. Each tool gets at most 100 targets.
-- **Passive tools only** leaves out everything that needs the authorization letter.
+- **Leave out every tool that needs the authorization letter** also works when the letter is confirmed.
 - A scan is not lost when Drift restarts.
 
 ![A running scan: when each tool ran and how it ended, the live output below, and facts about the scan on the right. The site refused requests of one tool](images/scan.png)

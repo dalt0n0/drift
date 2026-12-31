@@ -45,12 +45,12 @@ test('from a new engagement to the report the client downloads', async ({ browse
 
   await test.step('intrusive tools wait for a lead', async () => {
     await tester.getByRole('link', { name: /^Scan/ }).click()
-    await tester.getByRole('button', { name: 'New scan' }).click()
-    await tester.getByLabel('Target').fill('example.com')
+    await tester.getByRole('link', { name: 'New scan' }).click()
+    await expect(tester.getByRole('checkbox', { name: 'example.com' })).toBeChecked() // the only one in scope
     await tester.getByLabel(/Check web applications/).check()
-    await expect(tester.getByText(/needs confirmed authorization/).first()).toBeVisible()
-    await expect(tester.getByRole('button', { name: 'Start scan' })).toBeDisabled()
-    await tester.keyboard.press('Escape')
+    const blocked = tester.getByRole('list', { name: 'Will not run' })
+    await expect(blocked.getByText(/needs confirmed authorization/)).toHaveCount(3)
+    await expect(tester.getByRole('list', { name: 'Will run' }).getByText('katana')).toBeVisible()
   })
 
   const lead = await signIn(browser, 'lee')
@@ -63,14 +63,18 @@ test('from a new engagement to the report the client downloads', async ({ browse
 
   await test.step('scan with live output', async () => {
     await tester.reload()
-    await tester.getByRole('button', { name: 'New scan' }).click()
-    await tester.getByLabel('Target').fill('pay.example.com')
-    await tester.getByLabel(/Choose tools/).check()
+    await tester.getByLabel(/Find what is exposed/).uncheck()
+    await tester.getByText('Choose single tools').click()
     await tester.getByLabel(/^httpx/).check()
     await tester.getByLabel(/^ffuf/).check()
     await tester.getByLabel(/^nuclei/).check()
-    await expect(tester.getByRole('button', { name: 'Start scan' })).toBeDisabled() // excluded
-    await tester.getByLabel('Target').fill('example.com')
+    await tester.getByLabel('Add another target').fill('pay.example.com')
+    await tester.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(tester.getByText(/overlaps the exclusion/)).toBeVisible()
+    await expect(tester.getByRole('button', { name: 'Start scan' })).toBeDisabled()
+    await tester.getByRole('button', { name: 'Remove pay.example.com' }).click()
+    await tester.getByLabel('Add another target').fill('www.example.com')
+    await tester.keyboard.press('Enter')
     await tester.getByRole('button', { name: 'Start scan' }).click()
     await expect(tester.getByRole('log')).toContainText('running nuclei', { timeout: 20_000 })
     await expect(tester.getByText('Failed', { exact: true })).toBeVisible({ timeout: 20_000 })

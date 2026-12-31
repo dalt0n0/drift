@@ -24,6 +24,7 @@ class NucleiPlugin(BasePlugin):
         safe_mode_allowed=False,
         target_form="url",
         multi_target=True,
+        requests_per_target=15_000,
     )
 
     def build_command(self, inputs: dict) -> list[str]:

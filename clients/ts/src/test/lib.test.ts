@@ -3,7 +3,7 @@ import { atLeast, canManage } from '../lib/access'
 import { daysLeft, day, fromDateInput, toDateInput } from '../lib/format'
 import { parseScope } from '../lib/scope'
 import { currentStage, setupTodo } from '../lib/stages'
-import { paramsOf, toRunParams } from '../lib/tools'
+import { gentleRate, paramsOf, toggleGoal, toRunParams } from '../lib/tools'
 import { safeNext } from '../screens/Login'
 import type { Engagement, EngagementSummary, Module, ScopeItem, User } from '../types'
 
@@ -73,4 +73,15 @@ it('knows who may manage an engagement', () => {
   expect(canManage(user('other', 'tester'), engagement)).toBe(false)
   expect(canManage(user('other', 'lead'), engagement)).toBe(true)
   expect(atLeast(user('me', 'client_readonly'), 'viewer')).toBe(false)
+})
+
+it('combines goals without losing tools that another goal still needs', () => {
+  const both = toggleGoal(toggleGoal([], 'surface', true), 'services', true)
+  expect(both).toEqual(['subfinder', 'assetfinder', 'dnsx', 'httpx', 'naabu', 'nmap'])
+  expect(toggleGoal(both, 'services', false)).toEqual(['subfinder', 'assetfinder', 'dnsx', 'httpx'])
+  expect(toggleGoal(['httpx', 'nikto'], 'web', false)).toEqual([])
+})
+
+it('keeps a gentle scan below the limit of the engagement', () => {
+  expect([null, 100, 20, 5, 1].map(gentleRate)).toEqual([10, 10, 10, 2, 1])
 })

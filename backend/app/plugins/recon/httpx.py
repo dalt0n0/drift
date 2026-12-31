@@ -20,6 +20,7 @@ class HttpxPlugin(BasePlugin):
         rate_limit=5,
         timeout_seconds=300,
         safe_mode_allowed=True,
+        takes_ranges=True,
         multi_target=True,
     )
 

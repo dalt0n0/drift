@@ -18,6 +18,7 @@ from app.models.run import EngagementRun, RunStatus
 from app.plugins.manifest import PluginRegistry, registry
 from app.plugins.params import ParamError, clean_params, target_kind
 from app.plugins.scope_guard import ScopePolicy, ScopeViolationError, check_username
+from app.services.run_plan import describe, run_targets
 from app.services.run_policy import engagement_block_reason, plugin_block_reason
 
 logger = structlog.get_logger(__name__)
@@ -77,15 +78,20 @@ class OrchestratorService:
             if reason:
                 raise AuthorizationNotConfirmedError(reason)
 
-    async def _check_target(
-        self, engagement: Engagement, plugin_names: list[str], target: str
-    ) -> None:
-        """Reject an out-of-scope target up front. The executor checks it again."""
+    @staticmethod
+    def _target_problems(
+        scope: ScopePolicy, plugin_names: list[str], targets: list[str]
+    ) -> list[str]:
+        """Which targets are not allowed, and why. The executor checks them again."""
         kinds = {target_kind(name) for name in plugin_names}
-        if "host" in kinds:
-            (await ScopePolicy.load(self.db, engagement)).check(target)
-        elif "username" in kinds:
-            check_username(target)
+        check = scope.check if "host" in kinds else check_username if "username" in kinds else None
+        problems = []
+        for target in targets if check else []:
+            try:
+                check(target)
+            except ScopeViolationError as e:
+                problems.append(str(e))
+        return problems
 
     async def create_run(
         self,
@@ -97,6 +103,7 @@ class OrchestratorService:
         chain: bool = True,
         retest_finding_id: uuid.UUID | None = None,
         requests_per_second: int | None = None,
+        targets: list[str] | None = None,
     ) -> EngagementRun:
         """Create a new engagement run.
 
@@ -109,6 +116,7 @@ class OrchestratorService:
             retest_finding_id: A finding whose retest this run is.
             requests_per_second: Limit for the tools that can keep to one, below the
                 engagement's own.
+            targets: What to test. A single one may be in ``params`` instead.
         """
         engagement = await self._get_engagement(engagement_id)
 
@@ -138,9 +146,8 @@ class OrchestratorService:
             self._verify_authorization_for_intrusive(engagement, plan_names)
 
         try:
+            params, targets = self._split_targets(params, targets)
             params = clean_params(plan_names, params)
-            if params.get("target"):
-                await self._check_target(engagement, plan_names, params["target"])
         except ParamError as e:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -151,27 +158,23 @@ class OrchestratorService:
                     "detail": str(e),
                 },
             )
-        except ScopeViolationError as e:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "type": "about:blank",
-                    "title": "Target Not Allowed",
-                    "status": 403,
-                    "detail": str(e),
-                },
-            )
+        scope = await ScopePolicy.load(self.db, engagement)
+        if problems := self._target_problems(scope, plan_names, targets):
+            raise problem(403, "Target Not Allowed", "; ".join(problems))
 
         if not plan_names:
             raise problem(422, "No Tools", "None of the selected tools can run in safe mode.")
-        if not params.get("target") and any(target_kind(n) != "none" for n in plan_names):
+        if not targets and any(target_kind(n) != "none" for n in plan_names):
             raise problem(422, "No Target", "The selected tools need a target.")
 
         secrets = {k: params.pop(k) for k in ("password",) if k in params}
+        if len(targets) == 1:
+            params["target"] = targets[0]  # where API clients know it from
         pipeline_config = {
             "plugins": plan_names,
             "safe_mode": safe_mode,
             "chain": chain,
+            "targets": targets,
             "params": params,
             "plugin_configs": {
                 p.name: {
@@ -209,6 +212,16 @@ class OrchestratorService:
 
         return run
 
+    @staticmethod
+    def _split_targets(params: dict | None, targets: list[str] | None) -> tuple[dict, list[str]]:
+        """The parameters without the target, and all targets, each once."""
+        params = dict(params or {})
+        single = params.pop("target", None)
+        if single and targets:
+            raise ParamError("Send either 'targets' or the parameter 'target', not both")
+        cleaned = [str(t).strip() for t in targets or ([single] if single else [])]
+        return params, list(dict.fromkeys(t for t in cleaned if t))
+
     def stored_params(self, run: EngagementRun) -> dict:
         """The parameters a run was started with, including its password."""
         config = run.pipeline_config or {}
@@ -235,13 +248,14 @@ class OrchestratorService:
                     "detail": "Cannot retry a run with no pipeline configuration.",
                 },
             )
-        params = self.stored_params(original)
+        params = {k: v for k, v in self.stored_params(original).items() if k != "target"}
         return await self.create_run(
             engagement_id=original.engagement_id,
             triggered_by=triggered_by,
             plugin_names=original.pipeline_config.get("plugins"),
             safe_mode=original.pipeline_config.get("safe_mode", False),
             params=params,
+            targets=run_targets(original.pipeline_config),
             chain=original.pipeline_config.get("chain", False),
             requests_per_second=original.pipeline_config.get("requests_per_second"),
         )
@@ -355,10 +369,14 @@ class OrchestratorService:
         plugin_names: list[str] | None = None,
         safe_mode: bool = False,
         params: dict | None = None,
+        chain: bool = True,
+        requests_per_second: int | None = None,
+        targets: list[str] | None = None,
     ) -> dict:
         """Preview execution plan without creating a run.
 
-        Returns the execution plan details without persisting anything.
+        For each tool this says whether the worker will run it, by the same rules.
+        ``problems`` are the reasons why the run as a whole would be refused.
         """
         engagement = await self._get_engagement(engagement_id)
 
@@ -377,26 +395,21 @@ class OrchestratorService:
         problems = []
         if reason := engagement_block_reason(engagement):
             problems.append(reason)
+        scope = await ScopePolicy.load(self.db, engagement)
         try:
+            params, targets = self._split_targets(params, targets)
             params = clean_params(names, params)
-            if params.get("target"):
-                await self._check_target(engagement, names, params["target"])
-        except (ParamError, ScopeViolationError) as e:
+        except ParamError as e:
             problems.append(str(e))
+            params, targets = {}, targets or []
+        problems += self._target_problems(scope, names, targets)
 
         return {
             "engagement_id": str(engagement_id),
             "safe_mode": safe_mode,
-            "plugins": [
-                {
-                    "name": p.name,
-                    "category": p.category,
-                    "is_intrusive": p.is_intrusive,
-                    "timeout_seconds": p.timeout_seconds,
-                    "dependencies": p.dependencies,
-                }
-                for p in plan
-            ],
+            "plugins": describe(
+                plan, engagement, scope, targets, params, chain, requests_per_second
+            ),
             "total_plugins": len(plan),
             "authorization_confirmed": engagement.authorization_confirmed,
             "authorization_issues": auth_issues,

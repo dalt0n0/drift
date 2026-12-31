@@ -12,7 +12,7 @@ from app.models import EngagementRun, Finding
 from app.models.audit import AuditEntry
 from app.models.finding import host_of
 from app.plugins.tool_runner import ToolResult
-from app.routers.findings import _retest_target
+from app.routers.findings import _retest_targets
 from app.services import importers, reporting
 from app.services.results import FindingData, findings_from
 from app.services.run_executor import run_next
@@ -130,7 +130,7 @@ def test_ipv6_service_belongs_to_its_address(tool, item):
     # Findings stored before the brackets are still the same issue
     before = FindingData(title=finding.title, key=finding.key, target="2001:db8::1:443")
     assert finding.fingerprint() == before.fingerprint()
-    assert _retest_target("testssl", finding.target, "other") == "2001:db8::1"
+    assert _retest_targets("testssl", finding.target, ["other"]) == ["2001:db8::1"]
 
 
 def test_ipv6_service_from_nessus():

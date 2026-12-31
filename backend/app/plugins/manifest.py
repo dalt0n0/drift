@@ -21,12 +21,16 @@ class PluginManifest:
     dependencies: list[str] = field(default_factory=list)  # plugin names this depends on
     rate_limit: int = 0  # max concurrent executions (0 = unlimited)
     timeout_seconds: int = 300  # default timeout
+    # About how many requests a target takes, as measured, to give a slow scan enough time
+    requests_per_target: int = 0
+    requests_per_port: int = 0
     safe_mode_allowed: bool = True  # can run in safe (non-intrusive) mode
     # What it takes: "domain", "host" (a name or address), "url", or "any" of them.
     # "domain" is only for tools that look it up in public sources: they get the base
     # domain of a wildcard, which the scope does not allow anyone to contact.
     target_form: str = "any"
     multi_target: bool = False  # one command can take several targets
+    takes_ranges: bool = False  # a target may be a range such as 192.0.2.0/24
     addresses_only: bool = False  # give it the addresses of a host instead of its name
     needs_root: bool = False  # needs raw sockets, which only root has in the tools container
     experimental: bool = False  # not yet checked against the real tool's output

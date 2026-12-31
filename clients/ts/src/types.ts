@@ -17,6 +17,7 @@ export type Asset = Schemas['AssetResponse']
 export type AssetKind = Schemas['AssetKind']
 export type Module = Schemas['ModuleResponse']
 export type DryRun = Schemas['DryRunResponse']
+export type PlannedTool = Schemas['PlannedTool']
 export type RunRequest = Schemas['RunCreateRequest']
 export type RunEvent = Schemas['RunEventResponse']
 export type Severity = Schemas['FindingSeverity']
@@ -52,6 +53,7 @@ export type Run = Omit<Schemas['RunResponse'], 'pipeline_config' | 'checkpoint'>
   pipeline_config: {
     plugins: string[]
     chain?: boolean
+    targets?: string[] // older scans only have params.target
     retest_finding_id?: string
     requests_per_second?: number | null
     params: Record<string, unknown>

@@ -512,6 +512,29 @@
         "title": "AuditListResponse",
         "type": "object"
       },
+      "BlockedReason": {
+        "properties": {
+          "cause": {
+            "enum": [
+              "needs_letter",
+              "speed_limit",
+              "not_allowed"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cause",
+          "text"
+        ],
+        "title": "BlockedReason",
+        "type": "object"
+      },
       "Body_import_results_api_engagements__engagement_id__imports_post": {
         "properties": {
           "file": {
@@ -820,8 +843,7 @@
           },
           "plugins": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/PlannedTool"
             },
             "title": "Plugins",
             "type": "array"
@@ -2843,6 +2865,83 @@
         "title": "OrganizationUpdateRequest",
         "type": "object"
       },
+      "PlannedTool": {
+        "properties": {
+          "after_discovery": {
+            "title": "After Discovery",
+            "type": "boolean"
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "is_intrusive": {
+            "title": "Is Intrusive",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "own_speed": {
+            "title": "Own Speed",
+            "type": "boolean"
+          },
+          "requests_per_second": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Per Second"
+          },
+          "timeout_seconds": {
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "unusable_targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unusable Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "is_intrusive",
+          "timeout_seconds",
+          "dependencies",
+          "blocked",
+          "after_discovery",
+          "unusable_targets",
+          "requests_per_second",
+          "own_speed"
+        ],
+        "title": "PlannedTool",
+        "type": "object"
+      },
       "RegisterRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3131,10 +3230,39 @@
             ],
             "title": "Plugin Names"
           },
+          "requests_per_second": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Per Second"
+          },
           "safe_mode": {
             "default": false,
             "title": "Safe Mode",
             "type": "boolean"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
           }
         },
         "title": "RunCreateRequest",
