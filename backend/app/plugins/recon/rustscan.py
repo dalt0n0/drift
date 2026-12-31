@@ -20,6 +20,7 @@ class RustScanPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=False,
+        takes_ranges=True,
         target_form="host",
         multi_target=True,
     )

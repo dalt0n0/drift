@@ -13,7 +13,7 @@ import { useRunStream } from '../lib/runStream'
 import { isActive, useRuns } from '../lib/stages'
 import { timelineOf, type Timeline } from '../lib/timeline'
 import type { Run, StepResult } from '../types'
-import { runTitle } from './Scans'
+import { runTitle, targetsOf } from './Scans'
 
 export default function Scan() {
   const { runId = '' } = useParams()
@@ -71,7 +71,7 @@ function Details({ run }: { run: Run }) {
         <select className="input" aria-label="Scan" value={run.id} onChange={ev => navigate(`/e/${e.id}/scans/${ev.target.value}`)}>
           {choices.map(r => <option key={r.id} value={r.id}>{moment(r.started_at ?? r.created_at)}: {runTitle(r)}</option>)}
         </select>
-        <span className="mono small">{String(run.pipeline_config?.params?.target ?? '')}</span>
+        <span className="mono small">{targetsOf(run)}</span>
         <RunStatusPill status={run.status} />
         <div className="row right">
           {!active && <Link className="link small" to={`/e/${e.id}/review?status=suggested`}>Review findings</Link>}

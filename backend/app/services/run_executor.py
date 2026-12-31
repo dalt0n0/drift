@@ -23,6 +23,7 @@ from sqlalchemy.orm import aliased
 from app import database
 from app.config import get_settings
 from app.core import secretbox
+from app.core.targets import TargetError, parse_target, scope_covers
 from app.models.asset import Asset, AssetKind
 from app.models.engagement import Engagement
 from app.models.finding import Finding
@@ -31,7 +32,7 @@ from app.plugins.params import PLUGIN_PARAMS, params_for, target_kind
 from app.plugins.scope_guard import ScopePolicy, ScopeViolationError
 from app.services import results
 from app.services.run_events import RunLog
-from app.services.run_policy import engagement_block_reason, plugin_block_reason
+from app.services.run_plan import RATE_PARAMS, block_reason, rate_for, run_targets, start_value
 
 logger = structlog.get_logger(__name__)
 
@@ -327,7 +328,8 @@ async def _run_step(
     if blocked:
         return {"status": "skipped", "cause": blocked[0], "error": blocked[1]}
     async with database.AsyncSessionLocal() as db:
-        targets = await _targets(db, run, manifest, params.get("target", ""), scope, chain, log)
+        own = run_targets(run.pipeline_config)
+        targets = await _targets(db, run, manifest, own, scope, chain, log)
 
     async def publish(event: dict) -> None:
         if event.get("type") == "output" and event.get("line"):
@@ -386,38 +388,18 @@ async def _current_rules(
     async with database.AsyncSessionLocal() as db:
         engagement = await db.get(Engagement, run.engagement_id)
         scope = await ScopePolicy.load(db, engagement)
-    name, intrusive = manifest.name, manifest.is_intrusive
-    reasons = (
-        ("not_allowed", engagement_block_reason(engagement)),
-        ("needs_letter", plugin_block_reason(engagement, name, intrusive)),
-        ("speed_limit", _limit_problem(engagement, name, intrusive)),
-    )
-    blocked = next(((cause, text) for cause, text in reasons if text), None)
-    return engagement, scope, blocked
+    return engagement, scope, block_reason(engagement, manifest)
 
 
 def _inputs(run: EngagementRun, step: str, params: dict, engagement: Engagement) -> dict:
     """The tool's settings, kept within the limits of the run and of the engagement."""
     inputs = {**params_for(step, params), "engagement_id": str(run.engagement_id)}
     own = (run.pipeline_config or {}).get("requests_per_second")
-    if limits := [n for n in (own, engagement.max_requests_per_second) if n]:
-        for name in ("rate", "rate_limit"):
-            if name in PLUGIN_PARAMS.get(step, {}):
-                inputs[name] = min(int(inputs.get(name, min(limits))), *limits)
+    if rate := rate_for(step, inputs, own, engagement):
+        inputs |= {name: rate for name in RATE_PARAMS if name in PLUGIN_PARAMS[step]}
     if engagement.max_tool_minutes:
         inputs["max_seconds"] = engagement.max_tool_minutes * 60
     return inputs
-
-
-def _limit_problem(engagement: Engagement, step: str, intrusive: bool) -> str | None:
-    if not engagement.max_requests_per_second or not intrusive:
-        return None
-    if {"rate", "rate_limit"} & PLUGIN_PARAMS.get(step, {}).keys():
-        return None
-    return (
-        f"The engagement is limited to {engagement.max_requests_per_second} requests per "
-        f"second, and '{step}' cannot keep to a limit."
-    )
 
 
 def _cause(outcome: dict) -> str:
@@ -462,29 +444,30 @@ def _merge(outcomes: list[dict]) -> dict:
 
 
 async def _targets(
-    db, run: EngagementRun, manifest, target: str, scope: ScopePolicy, chain: bool, log: RunLog
+    db,
+    run: EngagementRun,
+    manifest,
+    targets: list[str],
+    scope: ScopePolicy,
+    chain: bool,
+    log: RunLog,
 ) -> list[str]:
-    """The run's own target in the form this tool takes, plus what earlier steps found."""
+    """The run's own targets in the form this tool takes, plus what earlier steps found."""
     if target_kind(manifest.name) != "host":
-        return [target] if target else []
+        return targets
 
     form = manifest.target_form
-    base = target
-    if form in ("domain", "host") and "://" in target:
-        try:
-            base = scope.check(target).host
-        except ScopeViolationError:
-            pass  # the scope guard refuses it, with the reason
-    if form != "domain" and target.strip().startswith("*."):
-        try:
-            base = scope.check_contact(target).host
-        except ScopeViolationError as e:
-            base = ""  # its subdomains may still be tested, once they are known
-            log.add("status", f"{e.target} itself is left out: {e.reason}.", manifest.name)
+    bases = []
+    for target in targets:
+        base, reason = start_value(manifest, target, scope)
+        if base:
+            bases.append(base)
+        else:
+            log.add("status", f"{target} is left out: {reason}.", manifest.name)
     if not chain or form == "domain":
-        if form == "url" and base and "://" not in base:
-            base = _as_url(base, scope, log, manifest.name)
-        return [base] if base else []
+        if form == "url":
+            bases = [_as_url(base, scope, log, manifest.name) for base in bases]
+        return list(dict.fromkeys(bases))
 
     kind = AssetKind.web if form == "url" else AssetKind.host
     found = await db.execute(
@@ -492,14 +475,14 @@ async def _targets(
         .where(Asset.run_id == run.id, Asset.kind == kind.value)
         .order_by(Asset.first_seen_at, Asset.value)
     )
-    allowed, outside, moved = [], 0, {}
+    known, outside, moved = [], 0, {}
     for value, data in found:
         try:
             scope.check(value)
         except ScopeViolationError:
             outside += 1
         else:
-            allowed.append(value)
+            known.append(value)
             if form == "url" and (data or {}).get("location"):
                 try:
                     site = _site(urljoin(value, data["location"]))
@@ -513,13 +496,15 @@ async def _targets(
         )
 
     # A server that only sends visitors on to another one in the list has no pages itself
-    allowed = [a for a in allowed if moved.get(a) in moved or moved.get(a) not in allowed]
-    if form == "url" and base and "://" not in base:
-        if allowed:
-            base = ""  # the live web servers replace a bare host name
-        else:
-            base = _as_url(base, scope, log, manifest.name)
-    combined = list(dict.fromkeys([*([base] if base else []), *allowed]))
+    allowed = [a for a in known if moved.get(a) in moved or moved.get(a) not in known]
+    if form == "url":
+        # The live web servers of a host replace its bare name
+        bases = [
+            _as_url(base, scope, log, manifest.name)
+            for base in bases
+            if "://" in base or not _has_website(base, known)
+        ]
+    combined = list(dict.fromkeys([*bases, *allowed]))
     if len(combined) > MAX_CHAINED_TARGETS:
         log.add(
             "status",
@@ -527,6 +512,18 @@ async def _targets(
             manifest.name,
         )
     return combined[:MAX_CHAINED_TARGETS]
+
+
+def _has_website(host: str, sites: list[str]) -> bool:
+    """Whether one of the sites is on this host or below it."""
+    try:
+        target = parse_target(host)
+    except TargetError:
+        return False
+    return any(
+        scope_covers(target, site) and target.port in (None, site.port)
+        for site in map(parse_target, sites)
+    )
 
 
 def _site(url: str) -> str:
@@ -537,12 +534,12 @@ def _site(url: str) -> str:
 
 def _as_url(target: str, scope: ScopePolicy, log: RunLog, step: str) -> str:
     """Web tools need a full address. Without one, some of them silently test nothing."""
+    if "://" in target:
+        return target
     try:
         checked = scope.check(target)
     except ScopeViolationError:
         return target  # the scope guard refuses it, with the reason
-    if checked.kind == "cidr":
-        return target
     host = f"[{checked.host}]" if ":" in checked.host else checked.host
     url = f"https://{host}" + (f":{checked.port}" if checked.port else "")
     log.add("status", f"No web server is known yet, so this uses {url}. Run httpx first.", step)

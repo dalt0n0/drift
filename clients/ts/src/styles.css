@@ -56,6 +56,7 @@ ul { list-style: none; }
 
 /* Layout */
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row.nowrap { flex-wrap: nowrap; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .stack.tight { gap: 6px; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); align-items: start; }
@@ -163,6 +164,21 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 .statusline { display: flex; flex-wrap: wrap; gap: 2px 24px; padding: 6px 14px; background: var(--deep); border-top: 1px solid var(--line); font-size: 13px; color: var(--text-3); }
 .content { flex: 1; min-height: 0; overflow-y: auto; }
 
+/* Plan: the choices, and what will run because of them */
+.plan { display: grid; grid-template-columns: minmax(0, 1fr) clamp(360px, 34vw, 520px); min-height: 100%; }
+.plan-form { padding: 14px 16px 32px; max-width: 860px; }
+.plan fieldset { border: none; display: flex; flex-direction: column; gap: 8px; margin-bottom: 22px; min-width: 0; }
+.plan legend { font-weight: 600; margin-bottom: 8px; }
+.plan .field { max-width: 480px; }
+.plan .added { display: flex; align-items: center; gap: 4px; margin-left: -6px; font-size: 13px; }
+.plan summary { font-size: 13px; color: var(--text-2); cursor: pointer; }
+.plan details .grid { margin-top: 10px; }
+.plan-check { padding: 14px 18px 32px; background: var(--bg-1); border-left: 1px solid var(--line); display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.plan-check > .notice, .plan-check > [role='alert'] { align-self: stretch; }
+.plan-check li { font-size: 13px; }
+.plan-check ol, .plan-check > ul { display: grid; gap: 7px; }
+.plan-check ol { padding-left: 22px; }
+
 /* Scan: the tools over time, the output, and the chosen tool */
 .scan { display: flex; flex-direction: column; height: 100%; }
 .scan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
@@ -263,5 +279,8 @@ pre.block { font: 13px/1.6 var(--mono); background: var(--deep); border: 1px sol
   .detail { width: 100%; padding: 14px; border: none; }
   .has-detail :is(.findings, .scan-main), .panes:not(.has-detail) .detail { display: none; }
   .back { display: inline-flex; }
+  .plan { display: block; }
+  .plan-form { padding-bottom: 0; }
+  .plan-check { border-left: none; border-top: 1px solid var(--line); }
   .decisions:not(:has(button)), .decisions .keys { display: none; }
 }

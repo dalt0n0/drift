@@ -280,3 +280,52 @@ it('asks before deleting', async () => {
   expect(within(screen.getByRole('dialog')).getByText(/cannot be undone/)).toBeTruthy()
   expect(requests.some(r => r.method === 'delete')).toBe(false)
 })
+
+const planned = (name: string, extra: object = {}) => ({ name, blocked: null, after_discovery: false, unusable_targets: [], own_speed: false, requests_per_second: null, ...extra })
+async function openPlan(plugins: object[], path = '') {
+  answers['/modules'] = [
+    { name: 'httpx', category: 'recon', params: ['rate'], target_form: 'any' },
+    { name: 'katana', category: 'web', params: ['depth', 'rate_limit'], target_form: 'url' },
+    { name: 'nikto', category: 'web', params: [], target_form: 'url', is_intrusive: true },
+  ]
+  answers['/engagements/e1/runs/dry-run'] = { plugins, problems: [] }
+  const before = answers['/engagements/e1/scope']
+  answers['/engagements/e1/scope'] = [{ id: 's1', type: 'domain', value: 'example.com', is_excluded: false }, { id: 's2', type: 'cidr', value: '203.0.113.0/24', is_excluded: false }, { id: 's3', type: 'domain', value: 'pay.example.com', is_excluded: true }]
+  open(`/e/e1/scans/new${path}`)
+  await screen.findByRole('heading', { name: 'Plan a scan' })
+  answers['/engagements/e1/scope'] = before
+}
+
+it('starts only the tools that the server says will run', async () => {
+  await openPlan([
+    planned('httpx', { requests_per_second: 10 }), planned('katana', { requests_per_second: 10, after_discovery: true }),
+    planned('nikto', { blocked: { cause: 'speed_limit', text: 'nikto cannot keep to a limit.' } }),
+  ])
+  const start = screen.getByRole<HTMLButtonElement>('button', { name: 'Start scan' })
+  expect(screen.getByText('Choose a target.')).toBeTruthy()
+  expect(start.disabled).toBe(true)
+  expect(screen.queryByRole('checkbox', { name: 'pay.example.com' })).toBeNull()
+
+  await userEvent.click(screen.getByRole('checkbox', { name: 'example.com' }))
+  await userEvent.type(screen.getByLabelText(/Add another target/), 'https://www.example.com/shop, 203.0.113.9{Enter}')
+  await userEvent.click(screen.getByRole('button', { name: 'Remove 203.0.113.9' }))
+  await userEvent.click(screen.getByLabelText(/Find what is exposed/))
+  await userEvent.click(screen.getByLabelText(/Check web applications/))
+  await userEvent.click(screen.getByLabelText(/^Gentle/))
+  expect(within(await screen.findByRole('list', { name: 'Will not run' })).getByText('nikto cannot keep to a limit.')).toBeTruthy()
+  expect(within(screen.getByRole('list', { name: 'Will run' })).getByText('At most 10 a second. Tests what the tools before it find.')).toBeTruthy()
+
+  answers['/engagements/e1/runs'] = { items: [], pages: 1, total: 0, id: 'r1' }
+  await waitFor(() => expect(start.disabled).toBe(false))
+  await userEvent.click(start)
+  await waitFor(() => expect(requests.find(r => r.method === 'post' && r.url === '/engagements/e1/runs')?.body).toEqual({
+    plugin_names: ['httpx', 'katana'], targets: ['example.com', 'https://www.example.com/shop'],
+    safe_mode: false, chain: true, requests_per_second: 10, credential_id: null, params: {},
+  }))
+})
+
+it('opens with a target from the address', async () => {
+  await openPlan([planned('httpx')], '?target=www.example.com')
+  expect(screen.getByRole('button', { name: 'Remove www.example.com' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: 'Runs 1 tool in this order' })).toBeTruthy()
+})

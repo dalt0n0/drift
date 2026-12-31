@@ -17,6 +17,7 @@ import Findings from './screens/Findings'
 import Home from './screens/Home'
 import Login from './screens/Login'
 import Overview from './screens/Overview'
+import Plan from './screens/Plan'
 import Report from './screens/Report'
 import Scan from './screens/Scan'
 import Scans from './screens/Scans'
@@ -84,6 +85,7 @@ export default function App() {
             <Route path="setup" element={<Overview />} />
             <Route path="setup/logins" element={<Vault />} />
             <Route path="scans" element={<Scans />} />
+            <Route path="scans/new" element={<Plan />} />
             <Route path="scans/:runId" element={<Scan />} />
             <Route path="review/:findingId?" element={<Findings />} />
             <Route path="targets" element={<Assets />} />

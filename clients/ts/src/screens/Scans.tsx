@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import LaunchDialog from '../components/LaunchDialog'
+import { Ic } from '../components/Icon'
 import { Button, Empty, Pager, Pending, RunStatusPill } from '../components/ui'
 import { atLeast } from '../lib/access'
 import { useEngagement } from '../lib/context'
@@ -14,10 +14,15 @@ export const runTitle = (run: Run) => {
   return run.pipeline_config?.retest_finding_id ? `Retest with ${names}` : names || 'Scan'
 }
 
+export function targetsOf(run: Run) {
+  const { targets, params } = run.pipeline_config ?? {}
+  const all = targets ?? (params?.target ? [String(params.target)] : [])
+  return all.length > 3 ? `${all.slice(0, 2).join(', ')} and ${all.length - 2} more` : all.join(', ')
+}
+
 export default function Scans() {
   const { user, engagement: e } = useEngagement()
   const [page, setPage] = useState(1)
-  const [launching, setLaunching] = useState(false)
   const scope = useScope(e.id)
   const runs = useRuns(e.id, page)
   const reason = e.status !== 'active' && e.status !== 'draft' ? `The engagement is ${e.status}.`
@@ -30,7 +35,9 @@ export default function Scans() {
         {atLeast(user, 'tester') && (
           <>
             {reason && <span className="muted small">{reason} <Link className="link" to={`/e/${e.id}/setup`}>Open setup</Link></span>}
-            <Button variant="primary" icon="play" disabled={!!reason || !scope.data} onClick={() => setLaunching(true)}>New scan</Button>
+            {reason || !scope.data
+              ? <Button variant="primary" icon="play" disabled>New scan</Button>
+              : <Link className="btn primary" to="new"><Ic name="play" size={13} />New scan</Link>}
           </>
         )}
       </div>
@@ -43,7 +50,7 @@ export default function Scans() {
                 {runs.data?.items.map(run => (
                   <tr key={run.id}>
                     <td><Link className="link" to={run.id}>{runTitle(run)}</Link></td>
-                    <td className="mono">{String(run.pipeline_config?.params?.target ?? '—')}</td>
+                    <td className="mono">{targetsOf(run) || '—'}</td>
                     <td><RunStatusPill status={run.status} /></td>
                     <td>{moment(run.started_at ?? run.created_at)}</td>
                   </tr>
@@ -54,7 +61,6 @@ export default function Scans() {
           </div>
         )}
       </Pending>
-      {launching && <LaunchDialog engagement={e} onClose={() => setLaunching(false)} />}
     </div>
   )
 }

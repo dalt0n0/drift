@@ -39,6 +39,7 @@ from app.schemas.finding import (
     HostCount,
 )
 from app.services.orchestrator import AuthorizationNotConfirmedError, OrchestratorService
+from app.services.run_plan import run_targets
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["findings"])
@@ -431,16 +432,14 @@ async def retest_finding(
 
     orch = OrchestratorService(db)
     try:
-        params = orch.stored_params(source)
-        params = {
-            **params_for(tool, params),
-            "target": _retest_target(tool, finding.affected_target, params.get("target", "")),
-        }
         run = await orch.create_run(
             engagement_id=finding.engagement_id,
             triggered_by=current_user.id,
             plugin_names=[tool],
-            params=params,
+            params=params_for(tool, orch.stored_params(source)),
+            targets=_retest_targets(
+                tool, finding.affected_target, run_targets(source.pipeline_config)
+            ),
             chain=False,
             retest_finding_id=finding.id,
             requests_per_second=source.pipeline_config.get("requests_per_second"),
@@ -460,10 +459,16 @@ async def retest_finding(
     return run
 
 
-def _retest_target(tool: str, affected: str, original: str) -> str:
-    """The target that makes the tool look at the same place again."""
-    if target_kind(tool) != "host" or affected.startswith(original.rstrip("/")):
-        return original
+def _retest_targets(tool: str, affected: str, originals: list[str]) -> list[str]:
+    """The targets that make the tool look at the same place again."""
+    if target_kind(tool) != "host":
+        return originals
+    # "10.0.0.1" is not the start of "10.0.0.10"
+    same = [t for t in originals if re.match(re.escape(t.rstrip("/")) + r"(?![\w.-])", affected)]
+    return [max(same, key=len) if same else _place(affected)]
+
+
+def _place(affected: str) -> str:
     if "://" in affected:
         parts = urlsplit(affected)
         return f"{parts.scheme}://{parts.netloc}"

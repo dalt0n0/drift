@@ -171,7 +171,11 @@ class ScopeItemBatchRequest(BaseModel):
 class RunCreateRequest(BaseModel):
     plugin_names: list[str] | None = None
     safe_mode: bool = False
-    params: dict | None = None  # target, plus the parameters each tool accepts
+    # What to test, up to 50. A single one may be sent as the parameter "target" instead
+    targets: list[Annotated[str, Field(max_length=2048)]] | None = Field(None, max_length=50)
+    params: dict | None = None  # the parameters each tool accepts
+    # A limit for the tools that can keep to one. The engagement's own always applies too
+    requests_per_second: int | None = Field(None, ge=1, le=10_000)
     # Take the username and password from the vault
     credential_id: uuid.UUID | None = None
     chain: bool = True  # also test what earlier tools discover, within scope
@@ -223,10 +227,28 @@ class RunListResponse(BaseModel):
     pages: int
 
 
+class BlockedReason(BaseModel):
+    cause: Literal["needs_letter", "speed_limit", "not_allowed"]
+    text: str
+
+
+class PlannedTool(BaseModel):
+    name: str
+    category: str
+    is_intrusive: bool
+    timeout_seconds: int
+    dependencies: list[str]
+    blocked: BlockedReason | None  # why it will be skipped
+    after_discovery: bool  # only tests what earlier tools discover
+    unusable_targets: list[str]  # it cannot take these directly, such as ranges
+    requests_per_second: int | None  # its limit. None: its default, or see own_speed
+    own_speed: bool  # contacts the target and has no setting for its speed
+
+
 class DryRunResponse(BaseModel):
     engagement_id: str
     safe_mode: bool
-    plugins: list[dict]
+    plugins: list[PlannedTool]  # in the order they run
     total_plugins: int
     authorization_confirmed: bool
     authorization_issues: list[str]

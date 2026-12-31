@@ -9,6 +9,17 @@ export const GOALS = [
   { id: 'internal', name: 'Check an internal network', about: 'Windows shares, users and directory services.', tools: ['nmap', 'enum4linux-ng', 'smbmap', 'netexec', 'ldapsearch'] },
 ]
 
+/** Adds the tools of a goal, or takes away those that no other chosen goal uses. */
+export function toggleGoal(tools: string[], id: string, on: boolean): string[] {
+  const goal = GOALS.find(g => g.id === id)!
+  if (on) return [...new Set([...tools, ...goal.tools])]
+  const kept = GOALS.filter(g => g !== goal && g.tools.every(t => tools.includes(t))).flatMap(g => g.tools)
+  return tools.filter(t => !goal.tools.includes(t) || kept.includes(t))
+}
+
+/** Requests a second for a gentle scan: well below the engagement's limit, if it has one. */
+export const gentleRate = (limit: number | null) => (limit ? Math.max(1, Math.min(10, Math.floor(limit / 2))) : 10)
+
 const WORDLISTS = [
   '/opt/drift/wordlists/minimal.txt',
   ...['common.txt', 'big.txt', 'directory-list-2.3-small.txt', 'directory-list-2.3-medium.txt', 'raft-medium-directories.txt']
@@ -21,16 +32,17 @@ const CHOICES: Record<string, string[]> = {
   wordlist: WORDLISTS,
 }
 const YES_NO = ['active_scan', 'null_session']
+const ELSEWHERE = ['username', 'password', 'target', 'rate', 'rate_limit'] // not among the tool settings
 const LISTS = ['communities', 'checks', 'plugins']
 
 export type Param = { name: string; kind: 'choice' | 'yesno' | 'list' | 'text'; choices?: string[]; tools: string[] }
 
-/** The settings that the chosen tools share or have alone. Logins come from the vault. */
+/** The settings that the chosen tools share or have alone. Logins come from the vault, and there is one speed for all. */
 export function paramsOf(modules: Module[]): Param[] {
   const params = new Map<string, Param>()
   for (const module of modules) {
     for (const name of module.params) {
-      if (name === 'username' || name === 'password' || name === 'target') continue
+      if (ELSEWHERE.includes(name)) continue
       const known = params.get(name)
       if (known) known.tools.push(module.name)
       else params.set(name, {

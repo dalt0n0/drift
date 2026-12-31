@@ -21,9 +21,9 @@ An access token from `POST /api/auth/login` works the same way, for 15 minutes.
 ## Start a scan and read the findings
 
 ```bash
-# Check it first: the order of the tools, and why it would be refused
+# Check it first: which tools will run, in which order, and why others will not
 curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
-  -d '{"plugin_names": ["subfinder", "httpx"], "params": {"target": "example.com"}}' \
+  -d '{"plugin_names": ["subfinder", "httpx"], "targets": ["example.com"], "requests_per_second": 10}' \
   $DRIFT/engagements/$ENGAGEMENT/runs/dry-run
 
 # The same request without /dry-run starts it, and returns its id
@@ -31,7 +31,9 @@ curl -H "Authorization: Bearer $KEY" $DRIFT/runs/$RUN
 curl -H "Authorization: Bearer $KEY" "$DRIFT/engagements/$ENGAGEMENT/findings?run_id=$RUN"
 ```
 
-Always send `plugin_names`. Without it, every tool runs.
+Always send `plugin_names`. Without it, every tool runs. `targets` takes up to 50. `requests_per_second` is optional, and the engagement's own limit always applies too. A single target may also be sent as `"params": {"target": "example.com"}`.
+
+In the answer of `dry-run`, `problems` are reasons why the whole scan would be refused. A tool whose `blocked` is set will not run. If it needs the authorization letter, starting the scan with it is refused. Otherwise it is skipped, and the scan counts as failed. So leave blocked tools out of `plugin_names`.
 
 A failed or stopped scan can continue. Tools that succeeded are not repeated:
 

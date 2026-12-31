@@ -20,6 +20,8 @@ class NaabuPlugin(BasePlugin):
         rate_limit=2,
         timeout_seconds=300,
         safe_mode_allowed=False,
+        takes_ranges=True,
+        requests_per_port=3,
         target_form="host",
         multi_target=True,
     )

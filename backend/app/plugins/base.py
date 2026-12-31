@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import uuid
@@ -55,6 +56,37 @@ def _redactor(secret: str | None) -> Callable[[str], str]:
         re.escape(secret) if len(secret) > 3 else rf"(?<!\w){re.escape(secret)}(?!\w)"
     )
     return lambda text: pattern.sub("********", text)
+
+
+# However slow a tool has to be, it ends after this
+_LONGEST_SLOW_SCAN = 4 * 3600
+
+
+def _count_ports(inputs: dict) -> int:
+    if not inputs.get("ports"):
+        return int(inputs.get("top_ports") or 1000)  # what the port scanners use by default
+    ends = [[int(n) for n in part.split("-")] for part in inputs["ports"].split(",")]
+    return sum(max(1, e[-1] - e[0] + 1) for e in ends)
+
+
+def _count_addresses(target: str) -> int:
+    try:
+        return ipaddress.ip_network(target, strict=False).num_addresses
+    except ValueError:
+        return 1
+
+
+def time_limit(manifest: PluginManifest, inputs: dict) -> int:
+    """Seconds that the tool may take. One that is slowed down gets the time it needs."""
+    seconds = manifest.timeout_seconds
+    each = manifest.requests_per_target + _count_ports(inputs) * manifest.requests_per_port
+    if inputs.get("rate") and each:
+        requests = each * sum(_count_addresses(t) for t in inputs.get("targets", []))
+        needed = 60 + 1.25 * requests / inputs["rate"]
+        seconds = max(seconds, int(min(needed, _LONGEST_SLOW_SCAN)))
+    if inputs.get("max_seconds"):
+        seconds = min(seconds, inputs["max_seconds"])
+    return seconds
 
 
 class BasePlugin(ABC):
@@ -159,9 +191,6 @@ class BasePlugin(ABC):
             # Execute — route through tools container if configured
             tools_container = get_settings().TOOLS_CONTAINER
 
-            timeout = self.manifest.timeout_seconds
-            if inputs.get("max_seconds"):
-                timeout = min(timeout, inputs["max_seconds"])
             hide = _redactor(inputs.get("password"))
 
             async def publish_safely(event: dict) -> None:
@@ -170,7 +199,7 @@ class BasePlugin(ABC):
                 await publish(event)
 
             runner = ToolRunner(
-                timeout=timeout,
+                timeout=time_limit(self.manifest, inputs),
                 publish=publish_safely if publish else None,
                 tools_container=tools_container,
                 as_root=self.manifest.needs_root,

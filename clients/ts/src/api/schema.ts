@@ -1494,6 +1494,16 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** BlockedReason */
+        BlockedReason: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "needs_letter" | "speed_limit" | "not_allowed";
+            /** Text */
+            text: string;
+        };
         /** Body_import_results_api_engagements__engagement_id__imports_post */
         Body_import_results_api_engagements__engagement_id__imports_post: {
             /**
@@ -1617,9 +1627,7 @@ export interface components {
             /** Engagement Id */
             engagement_id: string;
             /** Plugins */
-            plugins: {
-                [key: string]: unknown;
-            }[];
+            plugins: components["schemas"]["PlannedTool"][];
             /** Problems */
             problems: string[];
             /** Safe Mode */
@@ -2223,6 +2231,28 @@ export interface components {
             /** Website */
             website?: string | null;
         };
+        /** PlannedTool */
+        PlannedTool: {
+            /** After Discovery */
+            after_discovery: boolean;
+            blocked: components["schemas"]["BlockedReason"] | null;
+            /** Category */
+            category: string;
+            /** Dependencies */
+            dependencies: string[];
+            /** Is Intrusive */
+            is_intrusive: boolean;
+            /** Name */
+            name: string;
+            /** Own Speed */
+            own_speed: boolean;
+            /** Requests Per Second */
+            requests_per_second: number | null;
+            /** Timeout Seconds */
+            timeout_seconds: number;
+            /** Unusable Targets */
+            unusable_targets: string[];
+        };
         /** RegisterRequest */
         RegisterRequest: {
             /**
@@ -2360,11 +2390,15 @@ export interface components {
             } | null;
             /** Plugin Names */
             plugin_names?: string[] | null;
+            /** Requests Per Second */
+            requests_per_second?: number | null;
             /**
              * Safe Mode
              * @default false
              */
             safe_mode: boolean;
+            /** Targets */
+            targets?: string[] | null;
         };
         /** RunEventResponse */
         RunEventResponse: {
