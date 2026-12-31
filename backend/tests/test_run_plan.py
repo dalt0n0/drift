@@ -10,8 +10,10 @@ from sqlalchemy import delete
 
 from app.models import EngagementRun, ScopeItem
 from app.plugins.base import time_limit
+from app.plugins.cloud.prowler import ProwlerPlugin
 from app.plugins.manifest import registry
 from app.plugins.params import PLUGIN_PARAMS, target_kind
+from app.plugins.registry import _PLUGIN_CLASSES
 from app.routers.findings import _retest_targets
 from app.services.orchestrator import OrchestratorService
 from app.services.run_executor import run_next
@@ -189,6 +191,13 @@ async def test_the_check_names_targets_that_a_tool_cannot_take(db, engagement, s
         "nikto": targets[1:],
     }
     assert [cmd[2] for cmd, _ in started if cmd[0] == "nikto"] == ["https://example.com"]
+
+
+async def test_a_cloud_audit_runs_once_however_many_targets(db, engagement, started, monkeypatch):
+    monkeypatch.setitem(registry._plugins, "prowler", ProwlerPlugin.manifest)
+    monkeypatch.setitem(_PLUGIN_CLASSES, "prowler", ProwlerPlugin)
+    await _compare(db, engagement, ["prowler", "nikto"], ["example.com", "www.example.com"])
+    assert sorted(cmd[0] for cmd, _ in started) == ["nikto", "nikto", "prowler"]
 
 
 async def test_a_chosen_port_is_not_replaced_by_another_website(db, engagement, started):

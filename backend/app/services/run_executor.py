@@ -453,7 +453,10 @@ async def _targets(
     log: RunLog,
 ) -> list[str]:
     """The run's own targets in the form this tool takes, plus what earlier steps found."""
-    if target_kind(manifest.name) != "host":
+    takes = target_kind(manifest.name)
+    if takes == "none":
+        return []  # it looks at a whole account, so once is enough
+    if takes != "host":
         return targets
 
     form = manifest.target_form
