@@ -31,6 +31,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - Assets; tools use what earlier ones discovered; import from Nmap, Burp and Nessus
 - Findings: review queue, bulk changes, merging, assignees, remediation, retests
 - Reports: saved text, preview, and versions approved by a lead that clients can download
+- Failed tools can run again slower, or be left out, without repeating the others (`tools` and `requests_per_second` in `POST /runs/{id}/resume`)
 - Vault for credentials, deleted when an engagement closes
 - Sessions, API keys and MFA in the UI
 - `python -m app.cli verify-audit`, `check-tools` and `openapi`
@@ -38,6 +39,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 ### Changed
 - New look and layout. Each engagement has four stages (Setup, Scan, Review, Report) and opens at the one the work is in; a line at the bottom shows the running scan. Findings, assets and the vault are now called Review, Targets and Logins, and old links still work
 - Scans record when each tool started and finished
+- The Scan screen shows the tools on a timeline, with marks where new findings were saved, the output below and the chosen tool on the right. It says why a tool failed and what to do about it
 - Review shows hosts, findings and the open finding side by side, with the output of a running scan below. The last decision can be undone, and results appear each time a tool ends. Run `alembic upgrade head`
 - `GET /engagements/{id}/findings` can filter by `host` and `run_id`, and counts findings per host
 - **Action needed:** authorization has to be confirmed again for every engagement, because earlier confirmations have no letter
@@ -56,6 +58,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - The documentation was checked against the code and rewritten. Setup, usage, tools and the API have their own pages in `docs/`, and `LICENSE` contains the full text of the AGPL
 
 ### Fixed
+- `ffuf`, `feroxbuster`, `gobuster` and `katana` notice when a site refuses requests because there are too many (429). Before, `ffuf` finished as if it had found nothing, and `gobuster` and `feroxbuster` listed every refused path as a page. `ffuf` now sends 10 requests at a time instead of 40, because it hid the refusals otherwise
 - The API documentation at `/api/docs` stayed empty, because the security policy blocked it
 
 ### Removed

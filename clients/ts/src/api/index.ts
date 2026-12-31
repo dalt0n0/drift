@@ -90,12 +90,12 @@ export const getActiveRuns = (id: string) =>
   api.get<Page<Run>>(`${e(id)}/runs`, { params: { active: true, page_size: 100 } }).then(data)
 export const getRun = (runId: string) => api.get<Run>(`/runs/${runId}`).then(data)
 export const cancelRun = (runId: string) => api.post<Run>(`/runs/${runId}/cancel`).then(data)
-export const resumeRun = (runId: string) => api.post<Run>(`/runs/${runId}/resume`).then(data)
+export const resumeRun = (runId: string, body: Schemas['RunResumeRequest']) => api.post<Run>(`/runs/${runId}/resume`, body).then(data)
 export const retryRun = (runId: string) => api.post<Run>(`/runs/${runId}/retry`).then(data)
 export const deleteRun = (runId: string) => api.delete(`/runs/${runId}`)
 
 // ── Findings ─────────────────────────────────────────────────────────
-export interface FindingFilter { status?: FindingStatus[]; severity?: Severity[]; q?: string; host?: string; assignee_id?: string; page?: number }
+export interface FindingFilter { status?: FindingStatus[]; severity?: Severity[]; q?: string; host?: string; assignee_id?: string; run_id?: string; tool?: string; page?: number; page_size?: number }
 export const getFindings = (id: string, params: FindingFilter) =>
   api.get<{
     findings: Finding[]; total: number; page: number; pages: number

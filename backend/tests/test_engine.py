@@ -277,6 +277,184 @@ async def test_failed_step_is_reported_and_resume_repeats_only_that(client, db, 
     assert [cmd[0] for cmd, _ in calls] == ["httpx"]
 
 
+@pytest.fixture
+def resume(client, engagement):
+    """Continue a run as the engagement's owner."""
+    token = create_access_token({"sub": str(engagement.owner_id)})[0]
+
+    async def send(run, **body):
+        return await client.post(
+            f"/api/runs/{run.id}/resume", json=body, headers={"Authorization": f"Bearer {token}"}
+        )
+
+    return send
+
+
+async def _fail(db, engagement, outputs, plugins, *failing, **config) -> EngagementRun:
+    """A finished run in which some tools failed."""
+    for name in failing:
+        outputs[name] = ToolResult(exit_code=1, stdout="", stderr=f"{name} broke")
+    run = await _queue(db, engagement, plugins, **config)
+    await run_next()
+    await db.refresh(run)
+    assert run.status == "failed"
+    for name in failing:
+        del outputs[name]
+    return run
+
+
+async def test_a_failed_tool_can_be_left_out(db, engagement, tools, resume):
+    outputs, calls = tools
+    run = await _fail(db, engagement, outputs, ["httpx", "nikto", "nuclei"], "nikto", "nuclei")
+    calls.clear()
+
+    assert (await resume(run, tools=["nuclei"])).status_code == 200
+    await run_next()
+    await db.refresh(run)
+    assert (run.status, run.error_message) == ("completed", None)
+    assert [cmd[0] for cmd, _ in calls] == ["nuclei"]
+    left_out = run.checkpoint["results"]["nikto"]
+    assert left_out["status"] == "left_out"
+    assert left_out["error"] == "nikto broke"  # why, and its files, are still known
+
+
+async def test_a_tool_left_out_stays_out_until_it_is_asked_for(db, engagement, tools, resume):
+    outputs, calls = tools
+    run = await _fail(db, engagement, outputs, ["httpx", "nikto", "nuclei"], "nikto", "nuclei")
+    outputs["nuclei"] = ToolResult(exit_code=1, stdout="", stderr="again")
+    await resume(run, tools=["nuclei"])
+    await run_next()
+    del outputs["nuclei"]
+    calls.clear()
+
+    assert (await resume(run)).status_code == 200
+    await run_next()
+    assert [cmd[0] for cmd, _ in calls] == ["nuclei"]
+
+
+async def test_the_rest_can_be_left_out_after_the_engagement_ended(db, engagement, tools, resume):
+    outputs, calls = tools
+    run = await _fail(db, engagement, outputs, ["httpx", "nikto"], "nikto")
+    engagement.end_date = datetime.now(UTC) - timedelta(days=3)
+    await db.commit()
+    calls.clear()
+
+    assert (await resume(run, tools=["nikto"])).status_code == 400
+    assert (await resume(run, tools=[])).status_code == 200
+    await run_next()
+    await db.refresh(run)
+    assert (run.status, calls) == ("completed", [])
+
+
+@pytest.mark.parametrize("name", ["httpx", "nmap", "no-such-tool"])
+async def test_only_unfinished_tools_of_the_scan_run_again(db, engagement, tools, resume, name):
+    run = await _fail(db, engagement, tools[0], ["httpx", "nikto"], "nikto")
+    assert (await resume(run, tools=[name])).status_code == 422
+    await db.refresh(run)
+    assert (run.status, run.checkpoint["results"]["nikto"]["status"]) == ("failed", "error")
+
+
+async def test_the_letter_is_checked_again_for_the_chosen_tools(db, engagement, tools, resume):
+    run = await _fail(db, engagement, tools[0], ["httpx", "nikto"], "httpx", "nikto")
+    engagement.authorization_confirmed = False
+    await db.commit()
+    assert (await resume(run, tools=["httpx", "nikto"])).status_code == 403
+    assert (await resume(run, tools=["httpx"])).status_code == 200
+
+
+async def test_running_again_slower(db, engagement, tools, resume):
+    outputs, calls = tools
+
+    async def rate(**body):
+        run = await _fail(db, engagement, outputs, ["ffuf"], "ffuf", **config)
+        calls.clear()
+        assert (await resume(run, **body)).status_code == 200
+        await run_next()
+        cmd = calls[0][0]
+        return int(cmd[cmd.index("-rate") + 1]) if "-rate" in cmd else None
+
+    config = {}
+    assert await rate(requests_per_second=3) == 3
+    config = {"requests_per_second": 4}
+    assert await rate() == 4
+    assert await rate(requests_per_second=0) is None
+    engagement.max_requests_per_second = 2  # the engagement's limit always wins
+    await db.commit()
+    assert await rate(requests_per_second=3) == 2
+    assert await rate(requests_per_second=0) == 2
+
+
+async def test_a_copy_of_a_run_keeps_its_speed(client, db, engagement, tools):
+    run = await _queue(db, engagement, ["httpx"], requests_per_second=3)
+    token = create_access_token({"sub": str(engagement.owner_id)})[0]
+    headers = {"Authorization": f"Bearer {token}"}
+    copy = (await client.post(f"/api/runs/{run.id}/retry", headers=headers)).json()
+    assert copy["pipeline_config"]["requests_per_second"] == 3
+
+
+async def test_every_failure_has_a_cause(db, engagement, tools):
+    outputs, _ = tools
+
+    async def cause(tool="nikto", output=None, **config):
+        outputs.clear()
+        if output:
+            outputs[tool] = output
+        run = await _queue(db, engagement, [tool], **config)
+        await run_next()
+        await db.refresh(run)
+        return run.checkpoint["results"][tool]["cause"]
+
+    def broken(code=1, **fields):
+        return ToolResult(exit_code=code, stdout="", stderr="", **fields)
+
+    assert await cause(output="") is None
+    assert await cause(output=broken()) == "other"
+    assert await cause(output=broken(timed_out=True)) == "timed_out"
+    assert await cause(output=broken(127)) == "not_installed"
+    refused = "".join(f"/p{n} (Status: 429) [Size: 1]\n" for n in range(9))
+    assert await cause("gobuster", refused) == "refused"
+    assert await cause(target="other.example") == "not_allowed"
+    engagement.max_requests_per_second = 5
+    await db.commit()
+    assert await cause() == "speed_limit"
+    engagement.authorization_confirmed = False
+    await db.commit()
+    assert await cause() == "needs_letter"
+
+
+async def test_progress_and_marks_for_the_timeline(db, engagement, tools, monkeypatch):
+    outputs, _ = tools
+    outputs["httpx"] = "\n".join(
+        json.dumps({"url": f"https://example.com:{port}", "status_code": 200})
+        for port in (443, 8443)
+    )
+    outputs["nikto"] = "+ /admin/: Admin login page found without a cookie flag.\n"
+    seen = []
+    update_run = run_executor._update
+
+    async def watch(claim, **values):
+        progress = (values.get("checkpoint") or {}).get("progress")
+        if progress:
+            seen.append((progress["target"], progress["targets"], len(progress["marks"])))
+        await update_run(claim, **values)
+
+    monkeypatch.setattr(run_executor, "_update", watch)
+    run = await _queue(db, engagement, ["httpx", "nikto"])
+    await run_next()
+    await db.refresh(run)
+    assert seen == [(1, 1, 0), (1, 2, 0), (2, 2, 1)]
+    nikto = run.checkpoint["results"]["nikto"]
+    assert [m["count"] for m in nikto["marks"]] == [1, 1]
+    assert nikto["started_at"] <= nikto["marks"][0]["at"] <= nikto["finished_at"]
+    assert run.checkpoint["progress"] is None
+
+    # A finding that is known already is not new
+    run = await _queue(db, engagement, ["nikto"])
+    await run_next()
+    await db.refresh(run)
+    assert run.checkpoint["results"]["nikto"]["marks"] == []
+
+
 async def test_every_step_records_when_it_ran(db, engagement, tools, monkeypatch):
     outputs, _ = tools
     outputs["httpx"] = ToolResult(exit_code=1, stdout="", stderr="no route")

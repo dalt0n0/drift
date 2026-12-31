@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from app.plugins.base import BasePlugin
+from app.plugins.base import BasePlugin, refused_requests
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
@@ -51,12 +51,15 @@ class KatanaPlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         urls = []
+        refused = 0
         for line in result.stdout.splitlines():
             line = line.strip()
             if not line:
                 continue
             try:
-                data = json.loads(line).get("request", {})
+                entry = json.loads(line)
+                refused += (entry.get("response") or {}).get("status_code") == 429
+                data = entry.get("request", {})
                 endpoint = data.get("endpoint", "")
                 if endpoint:
                     urls.append(
@@ -73,4 +76,4 @@ class KatanaPlugin(BasePlugin):
                 if line.startswith("http"):
                     urls.append({"url": line, "method": "GET", "source": "katana"})
 
-        return {"urls": urls, "total": len(urls)}
+        return {"urls": urls, "total": len(urls), **refused_requests(refused)}

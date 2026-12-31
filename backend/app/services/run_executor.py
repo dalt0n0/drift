@@ -11,6 +11,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urljoin, urlsplit
@@ -39,6 +40,9 @@ _STALE_AFTER = timedelta(seconds=60)
 _MAX_ATTEMPTS = 3
 # Most targets one step takes from what earlier steps discovered
 MAX_CHAINED_TARGETS = 100
+# Results that do not make the whole run count as failed
+_FINE = ("success", "left_out")
+_SEVERITIES = ("critical", "high", "medium", "low", "info")
 # Any fixed number works, as long as nothing else in the database uses it.
 _CLAIM_LOCK = 0x44524946_51
 
@@ -239,13 +243,21 @@ async def _execute(claim: Claim, log: RunLog) -> None:
         started = datetime.now(UTC).isoformat()
         checkpoint["current_plugin"] = step
         checkpoint["current_started_at"] = started
+        checkpoint["progress"] = None
         await _update(claim, checkpoint=checkpoint)
 
+        async def show(progress: dict) -> None:
+            checkpoint["progress"] = progress
+            await _update(claim, checkpoint=checkpoint)
+
+        chain = bool(config.get("chain", True))
         try:
-            result = await _run_step(run, step, params, bool(config.get("chain", True)), log)
+            result = await _run_step(run, step, params, chain, log, show)
+        except ClaimLostError:
+            raise
         except Exception as exc:
             logger.exception("run.step_failed", step=step, run_id=str(claim.run_id))
-            result = {"status": "error", "error": str(exc)}
+            result = {"status": "error", "cause": "other", "error": str(exc)}
 
         message = result.get("error")
         if result["status"] == "success":
@@ -262,18 +274,21 @@ async def _execute(claim: Claim, log: RunLog) -> None:
         checkpoint["completed_plugins"].append(step)
         checkpoint["current_plugin"] = None
         checkpoint["current_started_at"] = None
+        checkpoint["progress"] = None
         await _update(claim, checkpoint=checkpoint)
 
     failed = [
         f"{step}: {result.get('error') or result.get('status')}"
         for step, result in checkpoint["results"].items()
-        if result.get("status") != "success"
+        if result.get("status") not in _FINE
     ]
     if not steps:
         failed = ["No tools were selected."]
     await _enrich(claim.run_id)
     if config.get("retest_finding_id"):
-        await _finish_retest(uuid.UUID(config["retest_finding_id"]), run, ok=not failed, log=log)
+        # A tool that was left out has not looked
+        ok = not failed and all(r["status"] == "success" for r in checkpoint["results"].values())
+        await _finish_retest(uuid.UUID(config["retest_finding_id"]), run, ok=ok, log=log)
     await _update(
         claim,
         status=(RunStatus.failed if failed else RunStatus.completed).value,
@@ -283,18 +298,34 @@ async def _execute(claim: Claim, log: RunLog) -> None:
     logger.info("run.finished", run_id=str(claim.run_id), failed_steps=len(failed))
 
 
-async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, log: RunLog) -> dict:
-    """Run one tool against everything it should look at, and save what it finds."""
+async def _run_step(
+    run: EngagementRun,
+    step: str,
+    params: dict,
+    chain: bool,
+    log: RunLog,
+    show: Callable[[dict], Awaitable[None]],
+) -> dict:
+    """Run one tool against everything it should look at, and save what it finds.
+
+    ``show`` tells those who follow the run how far the tool is. A result that is not a
+    success has a "cause": timed_out, not_installed, needs_letter, speed_limit, not_allowed,
+    refused or other.
+    """
     from app.plugins.registry import get_plugin_class
 
     plugin_cls = get_plugin_class(step)
     if plugin_cls is None:
-        return {"status": "error", "error": "This tool is not installed on the server."}
+        return {
+            "status": "error",
+            "cause": "not_installed",
+            "error": "This tool is not installed on the server.",
+        }
     manifest = plugin_cls.manifest
 
     engagement, scope, blocked = await _current_rules(run, manifest)
     if blocked:
-        return {"status": "skipped", "error": blocked}
+        return {"status": "skipped", "cause": blocked[0], "error": blocked[1]}
     async with database.AsyncSessionLocal() as db:
         targets = await _targets(db, run, manifest, params.get("target", ""), scope, chain, log)
 
@@ -303,15 +334,17 @@ async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, lo
             log.add("output", event["line"], step)
 
     outcomes: list[dict] = []
+    marks: list[dict] = []  # when new findings were saved, for the timeline
     batches = [targets] if manifest.multi_target or not targets else [[t] for t in targets]
     for number, batch in enumerate(batches):
         if number:
             # The tool may have worked on the previous target for a long time
             engagement, scope, blocked = await _current_rules(run, manifest)
             if blocked:
-                reason = f"Stopped after {number} of {len(batches)} targets. {blocked}"
-                outcomes.append({"status": "skipped", "error": reason})
+                reason = f"Stopped after {number} of {len(batches)} targets. {blocked[1]}"
+                outcomes.append({"status": "skipped", "cause": blocked[0], "error": reason})
                 break
+        await show({"target": number + 1, "targets": len(batches), "marks": marks})
         shown = ", ".join(batch[:3]) + (f" and {len(batch) - 3} more" if len(batch) > 3 else "")
         log.add("status", f"Starting. Target: {shown or 'none'}", step)
         outcome = await plugin_cls().run(
@@ -326,19 +359,26 @@ async def _run_step(run: EngagementRun, step: str, params: dict, chain: bool, lo
             found_assets = results.assets_from(step, parsed)
             found_issues = results.findings_from(step, parsed, batch[0] if batch else "")
             outcome["new_assets"] = await results.save_assets(db, *place, found_assets)
-            outcome["new_findings"] = await results.save_findings(db, *place, found_issues)
+            new = await results.save_findings(db, *place, found_issues)
             await db.commit()
-        if outcome["status"] != "success" and not outcome.get("error"):
-            outcome["error"] = _reason(outcome)
+        outcome["new_findings"] = len(new)
+        if new:
+            worst = min(new, key=_SEVERITIES.index)
+            at = datetime.now(UTC).isoformat()
+            marks.append({"at": at, "count": len(new), "severity": worst})
+        if outcome["status"] != "success":
+            outcome["cause"] = _cause(outcome)
+            outcome["error"] = outcome.get("error") or _reason(outcome)
         outcomes.append(outcome)
 
-    return _merge(outcomes)
+    return _merge(outcomes) | {"marks": marks}
 
 
 async def _current_rules(
     run: EngagementRun, manifest
-) -> tuple[Engagement, ScopePolicy, str | None]:
-    """The engagement and scope as they are now, and why the tool may not start, if so.
+) -> tuple[Engagement, ScopePolicy, tuple[str, str] | None]:
+    """The engagement and scope as they are now, and why the tool may not start, if so: the
+    kind of reason and its text.
 
     Either may have changed since the run was requested, so this is read before every
     start of a tool.
@@ -346,22 +386,24 @@ async def _current_rules(
     async with database.AsyncSessionLocal() as db:
         engagement = await db.get(Engagement, run.engagement_id)
         scope = await ScopePolicy.load(db, engagement)
-    blocked = (
-        engagement_block_reason(engagement)
-        or plugin_block_reason(engagement, manifest.name, manifest.is_intrusive)
-        or _limit_problem(engagement, manifest.name, manifest.is_intrusive)
+    name, intrusive = manifest.name, manifest.is_intrusive
+    reasons = (
+        ("not_allowed", engagement_block_reason(engagement)),
+        ("needs_letter", plugin_block_reason(engagement, name, intrusive)),
+        ("speed_limit", _limit_problem(engagement, name, intrusive)),
     )
+    blocked = next(((cause, text) for cause, text in reasons if text), None)
     return engagement, scope, blocked
 
 
 def _inputs(run: EngagementRun, step: str, params: dict, engagement: Engagement) -> dict:
-    """The tool's settings, kept within the engagement's limits."""
+    """The tool's settings, kept within the limits of the run and of the engagement."""
     inputs = {**params_for(step, params), "engagement_id": str(run.engagement_id)}
-    if engagement.max_requests_per_second:
+    own = (run.pipeline_config or {}).get("requests_per_second")
+    if limits := [n for n in (own, engagement.max_requests_per_second) if n]:
         for name in ("rate", "rate_limit"):
             if name in PLUGIN_PARAMS.get(step, {}):
-                limit = engagement.max_requests_per_second
-                inputs[name] = min(int(inputs.get(name, limit)), limit)
+                inputs[name] = min(int(inputs.get(name, min(limits))), *limits)
     if engagement.max_tool_minutes:
         inputs["max_seconds"] = engagement.max_tool_minutes * 60
     return inputs
@@ -376,6 +418,18 @@ def _limit_problem(engagement: Engagement, step: str, intrusive: bool) -> str | 
         f"The engagement is limited to {engagement.max_requests_per_second} requests per "
         f"second, and '{step}' cannot keep to a limit."
     )
+
+
+def _cause(outcome: dict) -> str:
+    if outcome.get("cause"):
+        return outcome["cause"]
+    if outcome.get("reason"):  # the scope guard refused it
+        return "not_allowed"
+    if outcome.get("timed_out"):
+        return "timed_out"
+    # What a shell answers if there is no such program
+    missing = str(outcome.get("error") or "").startswith("Binary not found")
+    return "not_installed" if missing or outcome.get("exit_code") == 127 else "other"
 
 
 def _reason(outcome: dict) -> str:
@@ -397,6 +451,7 @@ def _merge(outcomes: list[dict]) -> dict:
     )
     return {
         "status": worst["status"],
+        "cause": worst.get("cause"),
         "error": worst.get("error"),
         "exit_code": worst.get("exit_code"),
         "duration_seconds": round(sum(o.get("duration_seconds") or 0 for o in outcomes), 2),

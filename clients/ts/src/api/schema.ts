@@ -1160,7 +1160,7 @@ export interface paths {
         put?: never;
         /**
          * Resume Run
-         * @description Resume a paused or failed run.
+         * @description Continue a stopped or failed run, with all or some of the tools that did not succeed.
          */
         post: operations["resume_run_api_runs__run_id__resume_post"];
         delete?: never;
@@ -2437,6 +2437,13 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** RunResumeRequest */
+        RunResumeRequest: {
+            /** Requests Per Second */
+            requests_per_second?: number | null;
+            /** Tools */
+            tools?: string[] | null;
         };
         /**
          * RunStatus
@@ -4964,7 +4971,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunResumeRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

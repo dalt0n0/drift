@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from app.plugins.base import BasePlugin
+from app.plugins.base import BasePlugin, refused_requests
 from app.plugins.manifest import PluginManifest
 from app.plugins.tool_runner import ToolResult
 
@@ -60,6 +60,7 @@ class FeroxbusterPlugin(BasePlugin):
 
     def parse_output(self, result: ToolResult, inputs: dict) -> dict:
         findings = []
+        refused: set[str] = set()  # by address, because the output has every line twice
         for line in result.stdout.splitlines():
             line = line.strip()
             if not line:
@@ -67,7 +68,9 @@ class FeroxbusterPlugin(BasePlugin):
             try:
                 data = json.loads(line)
                 # feroxbuster JSONL: type "response" has the actual results
-                if data.get("type") == "response":
+                if data.get("type") == "response" and data.get("status") == 429:
+                    refused.add(data.get("url", ""))
+                elif data.get("type") == "response":
                     findings.append(
                         {
                             "url": data.get("url", ""),
@@ -82,4 +85,8 @@ class FeroxbusterPlugin(BasePlugin):
             except (json.JSONDecodeError, KeyError):
                 continue
 
-        return {"findings": findings, "total": len(findings)}
+        return {
+            "findings": findings,
+            "total": len(findings),
+            **refused_requests(len(refused)),
+        }

@@ -29,6 +29,23 @@ def artifact_prefix(engagement_id: str | uuid.UUID, run_id: str | uuid.UUID) -> 
     return f"artifacts/{engagement_id}/{run_id}/"
 
 
+# Fewer refusals than this can be one page that is limited by itself
+_REFUSALS_THAT_COUNT = 5
+
+
+def refused_requests(count: int) -> dict:
+    """Marks a step as failed if the site answered "too many requests" (429) to many of them.
+
+    What was refused was not tested, so an empty result would look better than it is.
+    """
+    if count < _REFUSALS_THAT_COUNT:
+        return {}
+    return {
+        "error": f"The site refused {count} requests because there were too many (429).",
+        "cause": "refused",
+    }
+
+
 def _redactor(secret: str | None) -> Callable[[str], str]:
     """Return a function that hides a password that a tool repeats in its output."""
     if not secret:
@@ -85,7 +102,8 @@ class BasePlugin(ABC):
 
         Returns:
             Dict with structured output (findings, subdomains, ports, etc.). An "error"
-            marks the step as failed, for tools that report success regardless.
+            marks the step as failed, for tools that report success regardless, and a
+            "cause" says which kind of failure it is (see run_executor.py).
         """
         ...
 
@@ -180,7 +198,7 @@ class BasePlugin(ABC):
                     names.append(name)
             # Some scanners exit with a code that counts the problems they found
             useful = any(parsed.get(key) for key in RESULT_KEYS)
-            problem = parsed.pop("error", None)
+            problem, cause = parsed.pop("error", None), parsed.pop("cause", None)
             ok = not result.timed_out and not problem and (result.exit_code == 0 or useful)
 
             if publish:
@@ -204,6 +222,7 @@ class BasePlugin(ABC):
                 "artifacts": names,
                 "parsed": parsed,
                 "error": problem,
+                "cause": cause,
                 # Include stderr tail so executor can surface a useful error message
                 "stderr": result.stderr[-500:] if result.stderr else "",
             }

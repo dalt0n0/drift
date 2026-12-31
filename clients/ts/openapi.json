@@ -3335,6 +3335,39 @@
         "title": "RunResponse",
         "type": "object"
       },
+      "RunResumeRequest": {
+        "properties": {
+          "requests_per_second": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests Per Second"
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          }
+        },
+        "title": "RunResumeRequest",
+        "type": "object"
+      },
       "RunStatus": {
         "enum": [
           "pending",
@@ -7845,7 +7878,7 @@
     },
     "/api/runs/{run_id}/resume": {
       "post": {
-        "description": "Resume a paused or failed run.",
+        "description": "Continue a stopped or failed run, with all or some of the tools that did not succeed.",
         "operationId": "resume_run_api_runs__run_id__resume_post",
         "parameters": [
           {
@@ -7859,6 +7892,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RunResumeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

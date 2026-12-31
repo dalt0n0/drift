@@ -33,6 +33,18 @@ curl -H "Authorization: Bearer $KEY" "$DRIFT/engagements/$ENGAGEMENT/findings?ru
 
 Always send `plugin_names`. Without it, every tool runs.
 
+A failed or stopped scan can continue. Tools that succeeded are not repeated:
+
+```bash
+# Run only ffuf again, at most 5 requests a second. Other unfinished tools are left out
+curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"tools": ["ffuf"], "requests_per_second": 5}' $DRIFT/runs/$RUN/resume
+```
+
+Both fields are optional. Without `tools`, all unfinished tools run that were not left out before. `requests_per_second` stays with the scan until it is changed; `0` removes it.
+
+`checkpoint.results` of a scan has one entry per tool. Its `status` is `success`, `error`, `skipped` or `left_out`. If a tool failed or was skipped, `cause` is `timed_out`, `not_installed`, `needs_letter`, `speed_limit`, `not_allowed`, `refused` or `other`.
+
 ## Limits
 
 Per address and minute: 300 requests to each endpoint, 20 scan requests and 10 logins. More are answered with status 429.

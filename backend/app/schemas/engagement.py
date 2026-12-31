@@ -177,6 +177,13 @@ class RunCreateRequest(BaseModel):
     chain: bool = True  # also test what earlier tools discover, within scope
 
 
+class RunResumeRequest(BaseModel):
+    # Which unfinished tools to run. The others are left out. Default: all of them
+    tools: list[str] | None = None
+    # A limit for the tools that can keep to one. 0 removes it. Default: as before
+    requests_per_second: int | None = Field(None, ge=0, le=10_000)
+
+
 class RunResponse(BaseModel):
     id: uuid.UUID
     engagement_id: uuid.UUID

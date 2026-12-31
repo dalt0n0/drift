@@ -443,6 +443,7 @@ async def retest_finding(
             params=params,
             chain=False,
             retest_finding_id=finding.id,
+            requests_per_second=source.pipeline_config.get("requests_per_second"),
         )
     except PluginNotFoundError:
         raise problem(409, "Cannot Retest", f"The tool '{tool}' is not available.")

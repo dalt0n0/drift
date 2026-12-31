@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { InternalAxiosRequestConfig } from 'axios'
 import { MemoryRouter } from 'react-router-dom'
@@ -115,6 +115,86 @@ it('shows what the scanner is doing on every page', async () => {
   } finally {
     answers['/engagements/e1/runs?active'] = before
   }
+})
+
+const failedRun = {
+  id: 'r1', engagement_id: 'e1', status: 'failed', created_at: '2027-01-01T10:00:00Z', started_at: '2027-01-01T10:00:00Z',
+  pipeline_config: { plugins: ['httpx', 'ffuf', 'nikto', 'nuclei'], params: { target: 'shop.example.com' } },
+  error_message: 'ffuf: refused; nikto: broke',
+  checkpoint: {
+    completed_plugins: ['httpx', 'ffuf', 'nikto', 'nuclei'], current_plugin: null,
+    results: {
+      httpx: { status: 'success', started_at: '2027-01-01T10:00:00Z', finished_at: '2027-01-01T10:00:20Z', duration_seconds: 20 },
+      ffuf: { status: 'error', cause: 'refused', error: 'The site refused 38 requests.', started_at: '2027-01-01T10:00:20Z', finished_at: '2027-01-01T10:01:20Z', duration_seconds: 60, artifacts: ['ffuf.jsonl'] },
+      nikto: { status: 'error', cause: 'other', error: 'broke' },
+      nuclei: { status: 'left_out' },
+    },
+  },
+}
+
+async function openScan(run: object = failedRun, path = '') {
+  answers['/runs/r1'] = run
+  answers['/runs/r1/resume'] = run
+  answers['/modules'] = [{ name: 'ffuf', params: ['rate'] }, { name: 'nikto', params: [] }, { name: 'nuclei', params: ['rate'] }]
+  vi.stubGlobal('WebSocket', class { close() { /* nothing to close */ } })
+  open(`/e/e1/scans/r1${path}`)
+  return within(await screen.findByRole('list', { name: 'Tools' }))
+}
+
+it('runs a refused tool again slower', async () => {
+  const tools = await openScan()
+  await userEvent.click(tools.getByRole('button', { name: /ffuf Site refused requests/ }))
+  const panel = within(screen.getByRole('region', { name: 'Tool' }))
+  expect(panel.getByText('The site refused 38 requests.')).toBeTruthy()
+  await userEvent.click(panel.getByRole('button', { name: 'Run again slower' }))
+
+  const dialog = within(screen.getByRole('dialog'))
+  // A tool that also failed is not left out unnoticed; one that was left out stays out
+  expect(dialog.getAllByRole<HTMLInputElement>('checkbox').map(box => box.checked)).toEqual([true, true, false])
+  expect(await dialog.findByText('Cannot be slowed down: nikto.')).toBeTruthy()
+  await userEvent.click(dialog.getByRole('checkbox', { name: /nikto/ }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Continue' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(requests.find(r => r.url === '/runs/r1/resume')?.body).toEqual({ tools: ['ffuf'], requests_per_second: 10 })
+})
+
+it('still shows what a tool found before it ran again', async () => {
+  const { results } = failedRun.checkpoint
+  // The second attempt found the same again, so none of it was new
+  const again = { ...results, ffuf: { ...results.ffuf, status: 'success', cause: null, error: null, new_findings: 0 } }
+  await openScan({ ...failedRun, status: 'completed', checkpoint: { ...failedRun.checkpoint, results: again } }, '?tool=ffuf')
+  const panel = within(screen.getByRole('region', { name: 'Tool' }))
+  expect(await panel.findByRole('heading', { name: '2 new findings' })).toBeTruthy()
+  expect(panel.getByRole('link', { name: 'First' })).toBeTruthy()
+  expect(filters.at(-1)).toMatchObject({ run_id: 'r1', tool: 'ffuf' })
+})
+
+it('finishes a scan without its failed tools', async () => {
+  await openScan(failedRun, '?tool=nikto')
+  await userEvent.click(screen.getByRole('button', { name: 'Leave it out' }))
+  const dialog = within(screen.getByRole('dialog'))
+  await userEvent.click(dialog.getByRole('checkbox', { name: /ffuf/ }))
+  await userEvent.click(dialog.getByRole('button', { name: 'Finish scan' }))
+  await waitFor(() => expect(requests.find(r => r.url === '/runs/r1/resume')?.body).toEqual({ tools: [], requests_per_second: 0 }))
+})
+
+it('offers no changes to a scan that is running, or to a viewer', async () => {
+  await openScan({ ...failedRun, status: 'running' }, '?tool=ffuf')
+  expect(screen.getByText('You can run it again when the scan has ended.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Run again/ })).toBeNull()
+  cleanup()
+  role = 'viewer'
+  await openScan(failedRun, '?tool=ffuf')
+  expect(screen.queryByRole('button', { name: /Run again|Leave it out|Continue/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'ffuf.jsonl' })).toBeNull()
+})
+
+it('shows older scans without a timeline', async () => {
+  const old = { httpx: { status: 'success', duration_seconds: 5 }, ffuf: { status: 'error', error: 'exit 1' } }
+  const tools = await openScan({ ...failedRun, checkpoint: { ...failedRun.checkpoint, results: old } })
+  expect(tools.getByRole('button', { name: 'httpx Done 5 s' })).toBeTruthy()
+  expect(tools.getByRole('button', { name: /ffuf Failed/ })).toBeTruthy()
+  expect(document.querySelector('.bar')).toBeNull()
 })
 
 it('says why a scan cannot start', async () => {
